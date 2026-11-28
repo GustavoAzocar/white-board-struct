@@ -22,94 +22,6 @@ import { Brand, IconButton, OpenFileButton, errorMessage } from './ui';
 import { DesktopOpen } from './DesktopOpen';
 import { RecoveryList } from './RecoveryList';
 
-function GeometryPlate() {
-  return (
-    <svg
-      className="geometry-plate"
-      viewBox="0 0 470 310"
-      role="img"
-      aria-label="Exemplo de aula no quadro, com um triângulo retângulo e o teorema de Pitágoras"
-    >
-      <defs>
-        <pattern id="paperdots" width="15" height="15" patternUnits="userSpaceOnUse">
-          <circle cx="3" cy="3" r="1" fill="#a9afc5" opacity=".65" />
-        </pattern>
-        <pattern
-          id="hatch"
-          width="8"
-          height="8"
-          patternUnits="userSpaceOnUse"
-          patternTransform="rotate(38)"
-        >
-          <path d="M0 0V8" stroke="#8b93e2" strokeWidth="1.6" opacity=".53" />
-        </pattern>
-      </defs>
-      <rect width="470" height="310" fill="#f0f0f7" />
-      <rect width="470" height="310" fill="url(#paperdots)" />
-      <g transform="translate(34 24)">
-        <rect width="178" height="29" rx="6" fill="#fffffd" stroke="#d8d9e2" />
-        <g transform="translate(10 8)" stroke="#687096" fill="none" strokeWidth="1.5">
-          <rect x="0" y="0" width="14" height="11" rx="2" />
-          <path d="m3 8 3-4 3 3 2-2" />
-        </g>
-        <text x="32" y="19" fontFamily="Barlow,sans-serif" fontSize="13" fontWeight="600" fill="#4c5674">
-          Aula de geometria
-        </text>
-      </g>
-      <g strokeLinecap="round" strokeLinejoin="round">
-        <path d="M84 218 84 83 281 218Z" fill="#dce0fc" />
-        <path d="M84 218 84 83 281 218Z" fill="url(#hatch)" stroke="#3e4fc9" strokeWidth="3.2" />
-        <path d="M85 200 103 200 103 218" fill="none" stroke="#3e4fc9" strokeWidth="2.1" />
-        <path
-          d="M74 84h-12m6 0v132m-6 0h12M85 230v12m0-6h195m0-6v12"
-          fill="none"
-          stroke="#697393"
-          strokeWidth="1.1"
-        />
-        <path d="M211 147q32-34 71-29m-10-6 10 6-10 5" fill="none" stroke="#487f6a" strokeWidth="2" />
-        <path d="m294 134 85-3" stroke="#a6d3b7" strokeWidth="5" opacity=".76" />
-      </g>
-      <g fontFamily="Georgia,serif" fontStyle="italic" fontSize="23" fill="#454c86">
-        <text x="45" y="159">
-          a
-        </text>
-        <text x="178" y="260">
-          b
-        </text>
-        <text x="178" y="135">
-          c
-        </text>
-      </g>
-      <text
-        x="292"
-        y="124"
-        transform="rotate(-3 292 124)"
-        fill="#386f58"
-        fontFamily="Barlow,sans-serif"
-        fontStyle="italic"
-        fontSize="17"
-      >
-        hipotenusa
-      </text>
-      <g transform="translate(13 22) rotate(-5 340 207)">
-        <rect x="260" y="184" width="161" height="53" rx="4" fill="#f6d789" />
-        <path d="M264 232q65-3 151 0" fill="none" stroke="#c5953c" opacity=".7" />
-        <text x="277" y="218" fontFamily="Georgia,serif" fontStyle="italic" fontSize="28" fill="#604d2c">
-          a² + b² = c²
-        </text>
-      </g>
-      <g fill="#fff" stroke="#3e4fc9" strokeWidth="2">
-        {[
-          [84, 83],
-          [84, 218],
-          [281, 218],
-        ].map(([x, y]) => (
-          <circle key={x + '-' + y} cx={x} cy={y} r="4" />
-        ))}
-      </g>
-    </svg>
-  );
-}
 function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="library-shell">
@@ -226,8 +138,13 @@ export function Setup({
               </button>
             )}
           </section>
-          <div className="plate-wrap">
-            <GeometryPlate />
+          <div className="welcome-art">
+            <img
+              src="/whiteboardstruct-socrates.webp"
+              alt="Sócrates aponta para um quadro em branco com moldura grega, sobre fundo framboesa."
+              width="768"
+              height="768"
+            />
           </div>
         </div>
         <section className="quick-guide">

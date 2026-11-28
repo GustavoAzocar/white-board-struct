@@ -3,7 +3,7 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import { FolderOpen, Upload, X } from 'lucide-react';
 
 export function Mark() {
-  return <img className="mark" src="/marca.svg" width="37" height="37" alt="" />;
+  return <img className="mark" src="/socrates-icone.png" width="37" height="37" alt="" />;
 }
 export function Brand() {
   return (

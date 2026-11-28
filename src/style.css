@@ -3,7 +3,9 @@
   color: #222d40;
   background: #faf9f6;
   font-synthesis: none;
-  --primary: #394ad0;
+  --primary: #ae184e;
+  --primary-dark: #8d123f;
+  --primary-soft: #faeaf0;
   --ink: #222d40;
   --sub: #616879;
   --line: #dfdfdf;
@@ -41,7 +43,7 @@ input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
 summary:focus-visible {
-  outline: 3px solid #8992ee;
+  outline: 3px solid #bc4871;
   outline-offset: 3px;
 }
 button {
@@ -78,11 +80,11 @@ button svg,
 .btn.primary {
   background: var(--primary);
   color: #fff;
-  border-color: #333fb5;
-  box-shadow: 0 2px 3px #2737a918;
+  border-color: var(--primary-dark);
+  box-shadow: 0 2px 3px #78123c1a;
 }
 .btn.primary:hover:enabled {
-  background: #3040b7;
+  background: var(--primary-dark);
 }
 .btn.outline {
   background: #fff;
@@ -123,7 +125,7 @@ button svg,
 }
 .icon-button.active {
   color: var(--primary);
-  background: #edf0fd;
+  background: var(--primary-soft);
 }
 .mark {
   flex: none;
@@ -169,7 +171,7 @@ button svg,
   letter-spacing: -0.3px;
 }
 .openstruct svg {
-  color: var(--primary);
+  color: #3448d1;
 }
 .library-main {
   max-width: 1260px;
@@ -238,7 +240,7 @@ button svg,
   place-items: center;
   border-radius: 8px;
   color: var(--primary);
-  background: #edeeff;
+  background: var(--primary-soft);
 }
 .location-card > div {
   min-width: 0;
@@ -269,18 +271,15 @@ button svg,
 .cancel-space {
   margin-top: 12px;
 }
-.plate-wrap {
-  background-color: #f0f0f7;
-  background-image: radial-gradient(circle at 3px 3px, #c5c8d8 1px, transparent 1px);
-  background-size: 15px 15px;
+.welcome-art {
   display: grid;
   place-items: center;
+  background: #b8134a;
   overflow: hidden;
-  border-left: 1px solid #e0e0e9;
 }
-.geometry-plate {
-  width: 100%;
-  max-width: 675px;
+.welcome-art img {
+  display: block;
+  width: min(100%, 460px);
   height: auto;
 }
 .quick-guide {
@@ -715,7 +714,7 @@ kbd {
 .rail-button.active {
   color: #fff;
   background: var(--primary);
-  box-shadow: 0 2px 3px #2338a51c;
+  box-shadow: 0 2px 3px #78123c1c;
 }
 .property-bar {
   max-width: calc(100% - 102px);
@@ -813,7 +812,7 @@ kbd {
 }
 .shape-choices button.chosen {
   color: var(--primary);
-  background: #eceefb;
+  background: var(--primary-soft);
 }
 .selection-actions {
   gap: 1px;
@@ -1028,13 +1027,8 @@ dialog .conflict-error { margin-top: 10px; color: #9d2724; }
   .welcome-card {
     grid-template-columns: 1fr;
   }
-  .plate-wrap {
-    border-left: none;
-    border-top: 1px solid var(--line);
-    height: 175px;
-  }
-  .geometry-plate {
-    height: 100%;
+  .welcome-art img {
+    width: min(100%, 320px);
   }
   .quick-row {
     grid-template-columns: 1fr;

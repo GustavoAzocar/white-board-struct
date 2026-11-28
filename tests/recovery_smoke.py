@@ -165,7 +165,7 @@ def check_recovery_folders(browser, url, fixture):
           return parent.getDirectoryHandle('Aulas', {create:true});
         }""")
         page = context.new_page()
-        page.goto(url + "/marca.svg")
+        page.goto(url + "/socrates-icone.png")
         # Simule a biblioteca v1 instalada antes da atualização com seu arquivo original.
         page.evaluate("""async data => {
           const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
