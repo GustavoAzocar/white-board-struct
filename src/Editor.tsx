@@ -30,6 +30,7 @@ import {
   PenLine,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { DesktopOpen } from './DesktopOpen';
 import { BoardCanvas } from './BoardCanvas';
 import type { Brush, CanvasActions } from './BoardCanvas';
 import { colors, removeItems } from './model';
@@ -318,7 +319,7 @@ export function Editor({
     else if (where === 'library') onBack();
     else {
       onOpen(where);
-      notice('Arquivo aberto. Salve para adicionar uma cópia à sua biblioteca.');
+      if (where.imported) notice('Arquivo aberto. Salve para adicionar uma cópia à sua biblioteca.');
     }
   }
   function requestLeave(where: Destination) {
@@ -396,7 +397,7 @@ export function Editor({
   }, []);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (help || exit || conflict) return;
+      if (help || exit || conflict || (e.target instanceof Element && e.target.closest('dialog'))) return;
       const target = e.target instanceof Element ? e.target : null,
         editing = !!target?.closest('input,textarea,select,[contenteditable=true]'),
         cmd = e.ctrlKey || e.metaKey;
@@ -504,6 +505,7 @@ export function Editor({
   }
   return (
     <main className={'editor' + (present ? ' presenting' : '')}>
+      <DesktopOpen space={space} ready={!busy && !exit && !conflict && !help} open={requestLeave} notice={notice} />
       {!present && (
         <header className="editor-header">
           <div className="doc-identity">

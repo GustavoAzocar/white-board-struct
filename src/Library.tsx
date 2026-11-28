@@ -19,6 +19,7 @@ import { blank, initialCamera, lesson } from './model';
 import { canPick, importPackage, listCards, native, openWorkspace, workspaceOptions } from './storage';
 import type { Entry, LibraryEntry, Mode, OpenBoard, Workspace } from './storage';
 import { Brand, IconButton, OpenFileButton, errorMessage } from './ui';
+import { DesktopOpen } from './DesktopOpen';
 import { RecoveryList } from './RecoveryList';
 
 function GeometryPlate() {
@@ -324,10 +325,16 @@ export function Library({
     };
   }, [space, refresh]);
   const opening = useRef(false);
+  const [reading, setReading] = useState(false);
+  function openBoard(next: OpenBoard) {
+    onBoard(next);
+    if (next.imported) notice('Arquivo aberto. Salve para adicionar uma cópia à sua biblioteca.');
+  }
   useEffect(() => () => { opening.current = false; }, []);
   async function open(from: Entry | File) {
     if (opening.current) return;
     opening.current = true;
+    setReading(true);
     try {
       let next: OpenBoard;
       if (from instanceof File) {
@@ -336,18 +343,19 @@ export function Library({
         next = await space.load(from.name);
       }
       if (!opening.current) return;
-      onBoard(next);
-      if (from instanceof File) notice('Arquivo aberto. Salve para adicionar uma cópia à sua biblioteca.');
+      openBoard(next);
     } catch (e) {
       if (opening.current) notice(errorMessage(e));
     } finally {
       opening.current = false;
+      setReading(false);
     }
   }
   const newBoard = () => onBoard({ board: blank(), camera: { ...initialCamera } });
   return (
     <Shell>
       <main className="library-main">
+        <DesktopOpen space={space} ready={!reading} open={openBoard} notice={notice} />
         <div className="section-trail">
           <LayoutGrid size={15} /> Biblioteca
         </div>

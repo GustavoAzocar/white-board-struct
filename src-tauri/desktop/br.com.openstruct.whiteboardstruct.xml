@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/vnd.openstruct.whiteboard">
+    <comment>WhiteboardStruct board</comment>
+    <comment xml:lang="pt_BR">Quadro WhiteboardStruct</comment>
+    <glob pattern="*.wbs"/>
+    <sub-class-of type="application/zip"/>
+  </mime-type>
+</mime-info>

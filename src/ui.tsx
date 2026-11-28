@@ -73,10 +73,12 @@ export function OpenFileButton({
 }
 export function Modal({
   title,
+  descriptionId,
   onClose,
   children,
 }: {
   title: string;
+  descriptionId?: string;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -90,6 +92,7 @@ export function Modal({
     <dialog
       ref={dialog}
       aria-label={title}
+      aria-describedby={descriptionId}
       aria-modal="true"
       onCancel={(e) => {
         e.preventDefault();

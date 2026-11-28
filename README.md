@@ -75,6 +75,21 @@ Para criar um instalador na plataforma correspondente, execute `npm run desktop:
 
 Para usar a versão web, execute `npm run dev` e abra o endereço exibido. A opção **Neste navegador** mantém os quadros em IndexedDB, vinculados ao perfil e ao endereço do aplicativo. Navegadores com seletor de diretório também permitem escolher uma pasta física. A exportação e a abertura de arquivos funcionam nos dois modos.
 
+## Abrir uma aula pelo gerenciador de arquivos
+
+O instalador do Windows registra a extensão `.wbs`. No Explorador, dê dois cliques na aula. Se o Windows pedir um aplicativo, escolha **WhiteboardStruct**.
+
+No Linux, guarde o AppImage em uma pasta permanente, torne-o executável e registre-o uma vez para o seu usuário. O comando abaixo usa os utilitários de integração do desktop (`shared-mime-info`, `desktop-file-utils` e `xdg-utils`). Ajuste o caminho para o nome do pacote baixado.
+
+```sh
+chmod +x "/caminho/WhiteboardStruct.AppImage"
+"/caminho/WhiteboardStruct.AppImage" --integrar
+```
+
+Se mover o AppImage, execute novamente `--integrar` no novo caminho. Ao abrir uma aula pelo gerenciador, confirme a pasta da biblioteca se o aplicativo estiver iniciando. Um arquivo dessa pasta abre para edição no lugar. Um arquivo de fora abre como aula importada, e **Salvar** cria uma cópia na biblioteca.
+
+Com o editor aberto, a aula chega à janela usada por último. Se houver edições pendentes, escolha **Salvar e abrir**, **Descartar** ou **Continuar editando**. Um arquivo ausente, danificado ou de uma versão mais recente abre um aviso com o motivo. Feche o aviso para retomar a aula ou a biblioteca. Para trabalhar em duas janelas, abra o aplicativo novamente pelo menu, sem selecionar um arquivo.
+
 ## Verificar
 
 ```sh

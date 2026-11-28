@@ -12,7 +12,10 @@ use std::{
 use tauri::{ipc::{InvokeBody, Request, Response}, AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tempfile::NamedTempFile;
+mod activation;
 mod boards;
+#[cfg(target_os = "linux")]
+mod desktop_integration;
 mod recovery;
 
 const MAX_FILE: u64 = 128 * 1024 * 1024;
@@ -140,9 +143,30 @@ async fn export_board(app: AppHandle, request: Request<'_>) -> Result<bool> {
     Ok(false)
 }
 fn main() {
-    tauri::Builder::default().manage(Workspace::default()).plugin(tauri_plugin_dialog::init())
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--integrar")) {
+        if let Err(error) = desktop_integration::install() {
+            eprintln!("Falha ao integrar o AppImage: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    tauri::Builder::default()
+        .manage(activation::Inbox::startup())
+        .manage(Workspace::default())
+        .plugin(tauri_plugin_single_instance::init(activation::activate))
+        .plugin(tauri_plugin_dialog::init())
+        .on_window_event(|window, event| {
+            let inbox = window.state::<activation::Inbox>();
+            match event {
+                tauri::WindowEvent::Focused(true) => inbox.focused(window.label()),
+                tauri::WindowEvent::Destroyed => inbox.closed(window.label()),
+                _ => {}
+            }
+        })
         .invoke_handler(tauri::generate_handler![workspace_options, open_workspace, remember_workspace, boards::list_boards, boards::read_board,
             boards::load_board, boards::write_board, export_board,
+            activation::next_open_request, activation::read_open_request, activation::finish_open_request,
             recovery::list_drafts, recovery::read_draft, recovery::write_draft, recovery::remove_draft])
         .run(tauri::generate_context!()).expect("Falha ao iniciar WhiteboardStruct");
 }
