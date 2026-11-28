@@ -61,7 +61,7 @@ jobs:
           GTK_MODULES: gail:atk-bridge
           LIBGL_ALWAYS_SOFTWARE: "1"
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
-        run: dbus-run-session -- xvfb-run -a /usr/bin/python3 tests/desktop_package.py
+        run: xvfb-run -a dbus-run-session -- /usr/bin/python3 tests/desktop_package.py
       - name: Abrir aulas pelo Explorador do Windows
         if: runner.os == 'Windows'
         run: |

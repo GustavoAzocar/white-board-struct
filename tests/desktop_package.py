@@ -42,6 +42,14 @@ class LinuxWindow:
                 label = item.name or ""
                 if (name in label if contains else name == label):
                     return item
+                if contains:
+                    # WebKitGTK exposes static live-region text through AT-SPI Text.
+                    # Controls such as the library button have an accessible name.
+                    try:
+                        if name in item.queryText().getText(0, -1):
+                            return item
+                    except (NotImplementedError, AttributeError):
+                        pass
                 todo.extend(child for child in item if child is not None)
             except Exception:
                 continue
