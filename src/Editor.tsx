@@ -1,0 +1,697 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ArrowDownToLine,
+  ArrowLeft,
+  CircleHelp,
+  Diamond,
+  Ellipsis,
+  Eraser,
+  Expand,
+  Grid2X2,
+  Hand,
+  Highlighter,
+  ImagePlus,
+  Minus,
+  MousePointer2,
+  Network,
+  Pencil,
+  Play,
+  Plus,
+  Redo2,
+  RectangleHorizontal,
+  Save,
+  Trash2,
+  Type,
+  Undo2,
+  X,
+  ArrowUpRight,
+  Check,
+  Pipette,
+  PenLine,
+} from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import { BoardCanvas } from './BoardCanvas';
+import type { Brush, CanvasActions } from './BoardCanvas';
+import { colors, removeItems } from './model';
+import type { Board, Camera, ShapeKind, Tool } from './model';
+import { filename, pack } from './archive';
+import { exportPackage } from './storage';
+import type { Entry, Workspace } from './storage';
+import { thumbnail } from './scene';
+import { IconButton, Mark, Modal, errorMessage } from './ui';
+
+export type OpenBoard = { board: Board; camera: Camera; entry?: Entry; imported?: boolean };
+const tools: { id: Tool | 'image'; name: string; key: string; icon: LucideIcon }[] = [
+  { id: 'select', name: 'Selecionar', key: 'V', icon: MousePointer2 },
+  { id: 'hand', name: 'Mover quadro', key: 'H', icon: Hand },
+  { id: 'pen', name: 'Caneta', key: 'P', icon: Pencil },
+  { id: 'marker', name: 'Marca-texto', key: 'M', icon: Highlighter },
+  { id: 'eraser', name: 'Borracha', key: 'E', icon: Eraser },
+  { id: 'text', name: 'Texto', key: 'T', icon: Type },
+  { id: 'shape', name: 'Fluxograma', key: 'F', icon: Network },
+  { id: 'image', name: 'Inserir imagem', key: 'I', icon: ImagePlus },
+];
+const hints: Record<Tool, string> = {
+  select: 'Clique para selecionar e arraste para mover',
+  hand: 'Arraste para navegar pelo quadro',
+  pen: 'Arraste para desenhar',
+  marker: 'Arraste para destacar',
+  eraser: 'Passe sobre um objeto para apagá-lo',
+  text: 'Clique onde deseja escrever',
+  shape: 'Clique para posicionar a forma',
+  connect: 'Selecione duas formas para conectá-las',
+};
+const figureTools: { id: ShapeKind | 'connect'; name: string; icon: LucideIcon }[] = [
+  { id: 'process', name: 'Processo', icon: RectangleHorizontal },
+  { id: 'decision', name: 'Decisão', icon: Diamond },
+  { id: 'terminal', name: 'Início / fim', icon: Ellipsis },
+  { id: 'connect', name: 'Conectar', icon: ArrowUpRight },
+];
+export function Editor({
+  initial,
+  space,
+  onBack,
+  notice,
+}: {
+  initial: OpenBoard;
+  space: Workspace;
+  onBack: () => void;
+  notice: (s: string) => void;
+}) {
+  const [board, setBoard] = useState(initial.board),
+    latest = useRef(board);
+  const [camera, setCameraState] = useState(initial.camera),
+    cam = useRef(camera);
+  const [entry, setEntry] = useState(initial.entry),
+    file = useRef(initial.entry);
+  const [saved, setSaved] = useState<Board | null>(initial.entry ? initial.board : null);
+  const savedCamera = useRef(initial.camera);
+  const [tool, setTool] = useState<Tool>('pen'),
+    [brush, setBrush] = useState<Brush>({ color: colors[1][1], width: 4, size: 30, shape: 'process' });
+  const [selected, select] = useState<string | null>(null),
+    [present, setPresent] = useState(false),
+    [help, setHelp] = useState(false);
+  const [exit, setExit] = useState<'library' | 'close' | null>(null),
+    [busy, setBusy] = useState(false),
+    lock = useRef(false);
+  const [title, setTitle] = useState(board.title),
+    input = useRef<HTMLInputElement>(null),
+    imageInput = useRef<HTMLInputElement>(null);
+  const undoStack = useRef<Board[]>([]),
+    redoStack = useRef<Board[]>([]),
+    canvas = useRef<CanvasActions>(null);
+  const current = useCallback(() => latest.current, []);
+  const change = useCallback((next: Board) => {
+    if (next === latest.current) return;
+    undoStack.current.push(latest.current);
+    if (undoStack.current.length > 80) undoStack.current.shift();
+    redoStack.current = [];
+    latest.current = next;
+    setBoard(next);
+  }, []);
+  const onCamera = useCallback((next: Camera) => {
+    cam.current = next;
+    setCameraState(next);
+  }, []);
+  useEffect(() => {
+    setTitle(board.title);
+  }, [board.title]);
+  const item = board.items.find((i) => i.id === selected);
+  const dirty =
+    board !== saved ||
+    (entry &&
+      (camera.x !== savedCamera.current.x ||
+        camera.y !== savedCamera.current.y ||
+        camera.zoom !== savedCamera.current.zoom));
+  const needsGuard =
+    !!dirty &&
+    (!!entry ||
+      !!saved ||
+      !!board.items.length ||
+      !!initial.imported ||
+      board.title !== 'Quadro sem título' ||
+      board.grid !== initial.board.grid);
+  const guard = useRef(needsGuard);
+  guard.current = needsGuard;
+  function applyTitle() {
+    const value = (input.current?.value ?? latest.current.title).trim() || 'Quadro sem título';
+    setTitle(value);
+    if (value !== latest.current.title) change({ ...latest.current, title: value });
+  }
+  function flush() {
+    canvas.current?.finish();
+    applyTitle();
+  }
+  function history(forward = false) {
+    canvas.current?.cancel();
+    const from = forward ? redoStack.current : undoStack.current,
+      to = forward ? undoStack.current : redoStack.current;
+    const next = from.pop();
+    if (!next) return;
+    to.push(latest.current);
+    latest.current = next;
+    setBoard(next);
+    setTitle(next.title);
+    select(null);
+  }
+  function activate(next: Tool | 'image') {
+    canvas.current?.finish();
+    if (next === 'image') {
+      imageInput.current?.click();
+      return;
+    }
+    setTool(next);
+    if (next !== 'select') select(null);
+  }
+  function recolor(color: string) {
+    setBrush((b) => ({ ...b, color }));
+    if (tool === 'select' && item && 'color' in item && item.color !== color) {
+      const b = latest.current;
+      change({ ...b, items: b.items.map((i) => (i.id === item.id ? { ...item, color } : i)) });
+    }
+  }
+  function eraseSelected() {
+    if (selected) {
+      change(removeItems(latest.current, new Set([selected])));
+      select(null);
+    }
+  }
+  async function persist(copy = false): Promise<boolean> {
+    if (lock.current) return false;
+    flush();
+    const doc = latest.current,
+      view = cam.current,
+      old = file.current;
+    lock.current = true;
+    setBusy(true);
+    try {
+      const preview = await thumbnail(doc).catch(() => undefined),
+        bytes = pack(doc, view, preview);
+      if (copy) {
+        if (await exportPackage(filename(doc.title, doc.id), bytes))
+          notice('Cópia do quadro exportada.');
+        return true;
+      }
+      const info = await space.write(old?.name ?? filename(doc.title, doc.id), bytes, old?.revision);
+      file.current = info;
+      setEntry(info);
+      savedCamera.current = view;
+      setSaved(doc);
+      notice('Quadro salvo na biblioteca.');
+      return doc === latest.current && view === cam.current;
+    } catch (e) {
+      notice(errorMessage(e));
+      return false;
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
+  async function leave(where: 'library' | 'close') {
+    if (where === 'close') await window.__TAURI__?.window.getCurrentWindow().destroy();
+    else onBack();
+  }
+  function back() {
+    flush();
+    if (guard.current || latest.current !== board) setExit('library');
+    else void leave('library');
+  }
+  useEffect(() => {
+    function unload(e: BeforeUnloadEvent) {
+      if (guard.current || document.activeElement?.matches('.inline-text,.title-input')) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    }
+    window.addEventListener('beforeunload', unload);
+    let disposed = false,
+      off: (() => void) | undefined;
+    window.__TAURI__?.window
+      .getCurrentWindow()
+      .onCloseRequested((e) => {
+        if (
+          guard.current ||
+          lock.current ||
+          document.activeElement?.matches('.inline-text,.title-input')
+        ) {
+          e.preventDefault();
+          setExit('close');
+        }
+      })
+      .then((stop) => {
+        if (disposed) stop();
+        else off = stop;
+      })
+      .catch((e) => notice(errorMessage(e)));
+    return () => {
+      disposed = true;
+      off?.();
+      window.removeEventListener('beforeunload', unload);
+    };
+  }, [notice]);
+  function presentation(on: boolean) {
+    canvas.current?.finish();
+    select(null);
+    setPresent(on);
+    if (on) {
+      const req = document.documentElement.requestFullscreen?.();
+      req?.catch(() => {});
+    } else if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+  }
+  useEffect(() => {
+    const full = () => {
+      if (!document.fullscreenElement) setPresent(false);
+    };
+    document.addEventListener('fullscreenchange', full);
+    return () => document.removeEventListener('fullscreenchange', full);
+  }, []);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (help || exit) return;
+      const target = e.target instanceof Element ? e.target : null,
+        editing = !!target?.closest('input,textarea,select,[contenteditable=true]'),
+        cmd = e.ctrlKey || e.metaKey;
+      if (cmd && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void persist(e.shiftKey);
+        return;
+      }
+      if (editing) return;
+      if (e.key === 'Escape') {
+        canvas.current?.cancel();
+        if (present) presentation(false);
+        else {
+          select(null);
+          setTool('select');
+        }
+        return;
+      }
+      if (present) {
+        if (e.key === '0') canvas.current?.fit();
+        return;
+      }
+      if (cmd && ['z', 'y'].includes(e.key.toLowerCase())) {
+        e.preventDefault();
+        history(e.shiftKey || e.key.toLowerCase() === 'y');
+        return;
+      }
+      if (cmd || e.altKey) return;
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        eraseSelected();
+        return;
+      }
+      if (e.key === 'Enter' && selected && !target?.closest('button')) {
+        e.preventDefault();
+        canvas.current?.edit();
+        return;
+      }
+      if (item && item.kind !== 'edge' && e.key.startsWith('Arrow')) {
+        e.preventDefault();
+        const step = e.shiftKey ? 10 : 1;
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0,
+          dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+        change({
+          ...latest.current,
+          items: latest.current.items.map((i) =>
+            i.id === item.id ? { ...item, x: item.x + dx, y: item.y + dy } : i,
+          ),
+        });
+        return;
+      }
+      if (e.key === '?') {
+        setHelp(true);
+        return;
+      }
+      if (e.key === '0') {
+        canvas.current?.fit();
+        return;
+      }
+      if (e.key === '+' || e.key === '=') {
+        canvas.current?.zoom(1.25);
+        return;
+      }
+      if (e.key === '-') {
+        canvas.current?.zoom(0.8);
+        return;
+      }
+      const shortcut = tools.find((t) => t.key === e.key.toUpperCase());
+      if (shortcut) {
+        e.preventDefault();
+        activate(shortcut.id);
+      }
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  });
+  const chosenColor = tool === 'select' && item && 'color' in item ? item.color : brush.color;
+  const showColor =
+    ['pen', 'marker', 'text', 'shape', 'connect'].includes(tool) ||
+    (tool === 'select' && item && 'color' in item);
+  const showPen = tool === 'pen' || tool === 'marker' || (tool === 'select' && item?.kind === 'ink');
+  const showText = tool === 'text' || (tool === 'select' && item?.kind === 'text');
+  const activeName = tool === 'connect' ? 'Conector' : tools.find((t) => t.id === tool)?.name;
+  function strokeWidth(size: number) {
+    setBrush((b) => ({ ...b, width: size }));
+    if (tool === 'select' && item?.kind === 'ink') {
+      const edited = { ...item, width: size * (item.marker ? 4 : 1) };
+      change({
+        ...latest.current,
+        items: latest.current.items.map((i) => (i.id === edited.id ? edited : i)),
+      });
+    }
+  }
+  function textSize(size: number) {
+    setBrush((b) => ({ ...b, size }));
+    if (tool === 'select' && item?.kind === 'text')
+      change({
+        ...latest.current,
+        items: latest.current.items.map((i) => (i.id === item.id ? { ...item, size } : i)),
+      });
+  }
+  return (
+    <main className={'editor' + (present ? ' presenting' : '')}>
+      {!present && (
+        <header className="editor-header">
+          <div className="doc-identity">
+            <IconButton label="Voltar para Meus quadros" onClick={back}>
+              <ArrowLeft size={19} />
+            </IconButton>
+            <Mark />
+            <div className="doc-title">
+              <input
+                ref={input}
+                className="title-input"
+                aria-label="Título do quadro"
+                maxLength={180}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                onBlur={applyTitle}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur();
+                }}
+              />
+              <small>
+                <i className={'status-dot ' + (dirty ? 'unsaved' : '')} />
+                {busy
+                  ? 'Gravando…'
+                  : !entry
+                    ? 'Quadro novo'
+                    : dirty
+                      ? 'Alterações por salvar'
+                      : 'Salvo na pasta'}
+              </small>
+            </div>
+          </div>
+          <div className="header-actions">
+            <div className="history-buttons">
+              <IconButton
+                label="Desfazer"
+                title="Desfazer (Ctrl+Z)"
+                disabled={!undoStack.current.length}
+                onClick={() => history()}
+              >
+                <Undo2 />
+              </IconButton>
+              <IconButton
+                label="Refazer"
+                title="Refazer (Ctrl+Shift+Z)"
+                disabled={!redoStack.current.length}
+                onClick={() => history(true)}
+              >
+                <Redo2 />
+              </IconButton>
+            </div>
+            <button
+              className="btn quiet export-button"
+              onClick={() => void persist(true)}
+              disabled={busy}
+            >
+              <ArrowDownToLine /> <span>Exportar</span>
+            </button>
+            <button className="btn outline" onClick={() => presentation(true)}>
+              <Play /> <span>Apresentar</span>
+            </button>
+            <button className="btn primary" onClick={() => void persist()} disabled={busy}>
+              <Save /> <span>Salvar</span>
+            </button>
+          </div>
+        </header>
+      )}
+      <div className="editing-area">
+        <BoardCanvas
+          board={board}
+          current={current}
+          change={change}
+          camera={camera}
+          onCamera={onCamera}
+          tool={tool}
+          setTool={setTool}
+          brush={brush}
+          selected={selected}
+          select={select}
+          api={canvas}
+          present={present}
+          notice={notice}
+        />
+        {!present && (
+          <>
+            <div className="tool-rail" role="toolbar" aria-label="Ferramentas do quadro">
+              {tools.map(({ id, name, key, icon: Icon }, index) => (
+                <div
+                  key={id}
+                  className={(index === 2 || index === 5 ? 'rail-divider ' : '') + 'rail-slot'}
+                >
+                  <button
+                    className={
+                      'rail-button ' +
+                      (id === tool || (id === 'shape' && tool === 'connect') ? 'active' : '')
+                    }
+                    aria-label={name}
+                    aria-pressed={id === tool || (id === 'shape' && tool === 'connect')}
+                    onClick={() => activate(id)}
+                    title={`${name} (${key})`}
+                  >
+                    <Icon size={21} />
+                  </button>
+                </div>
+              ))}
+            </div>
+            {(showColor || (item && tool === 'select')) && (
+              <div className="property-bar">
+                <div className="property-name">{tool === 'select' ? 'Seleção' : activeName}</div>
+                {(tool === 'shape' || tool === 'connect') && (
+                  <div className="shape-choices">
+                    {figureTools.map((s) => (
+                      <button
+                        key={s.id}
+                        title={s.name}
+                        aria-label={s.name}
+                        aria-pressed={s.id === (tool === 'connect' ? 'connect' : brush.shape)}
+                        className={
+                          s.id === (tool === 'connect' ? 'connect' : brush.shape) ? 'chosen' : ''
+                        }
+                        onClick={() => {
+                          if (s.id === 'connect') setTool('connect');
+                          else {
+                            setBrush({ ...brush, shape: s.id });
+                            setTool('shape');
+                          }
+                        }}
+                      >
+                        <s.icon size={16} />
+                        <span>{s.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {showColor && (
+                  <div className="swatches" aria-label="Paleta de cores">
+                    {colors.map(([name, c]) => (
+                      <button
+                        key={c}
+                        className={'swatch ' + (chosenColor === c ? 'chosen' : '')}
+                        title={name}
+                        aria-label={'Cor ' + name}
+                        aria-pressed={chosenColor === c}
+                        style={{ backgroundColor: c }}
+                        onClick={() => recolor(c)}
+                      >
+                        {chosenColor === c && <Check size={13} />}
+                      </button>
+                    ))}
+                    <label className="custom-color" title="Escolher cor personalizada">
+                      <Pipette size={15} />
+                      <input
+                        aria-label="Cor personalizada"
+                        type="color"
+                        value={chosenColor}
+                        onChange={(e) => recolor(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                )}
+                {showPen && (
+                  <label className="size-select">
+                    <span>Traço</span>
+                    <select
+                      aria-label="Espessura do traço"
+                      value={
+                        tool === 'select' && item?.kind === 'ink'
+                          ? item.width / (item.marker ? 4 : 1)
+                          : brush.width
+                      }
+                      onChange={(e) => strokeWidth(+e.target.value)}
+                    >
+                      {[2, 4, 7, 12].map((s) => (
+                        <option key={s} value={s}>
+                          {s} px
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {showText && (
+                  <label className="size-select">
+                    <span>Texto</span>
+                    <select
+                      aria-label="Tamanho do texto"
+                      value={tool === 'select' && item?.kind === 'text' ? item.size : brush.size}
+                      onChange={(e) => textSize(+e.target.value)}
+                    >
+                      {[18, 24, 30, 40, 56, 72].map((s) => (
+                        <option key={s} value={s}>
+                          {s} px
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {tool === 'select' && item && (
+                  <div className="selection-actions">
+                    {(item.kind === 'text' || item.kind === 'shape') && (
+                      <IconButton label="Editar texto" onClick={() => canvas.current?.edit()}>
+                        <PenLine size={16} />
+                      </IconButton>
+                    )}
+                    <IconButton label="Excluir objeto" onClick={eraseSelected}>
+                      <Trash2 size={16} />
+                    </IconButton>
+                  </div>
+                )}
+              </div>
+            )}
+            <div className="canvas-note">
+              <span className="active-tool">{activeName}</span>
+              <span>{hints[tool]}</span>
+            </div>
+          </>
+        )}
+        {present && (
+          <button className="btn presentation-exit" onClick={() => presentation(false)}>
+            <X size={16} /> Sair da apresentação
+          </button>
+        )}
+        <div className="view-dock">
+          {!present && (
+            <>
+              <IconButton
+                label="Ativar ou desativar grade"
+                active={board.grid}
+                onClick={() => change({ ...latest.current, grid: !latest.current.grid })}
+              >
+                <Grid2X2 />
+              </IconButton>
+              <i />
+            </>
+          )}
+          <IconButton label="Diminuir zoom" onClick={() => canvas.current?.zoom(0.8)}>
+            <Minus />
+          </IconButton>
+          <button
+            className="zoom-value"
+            title="Restaurar zoom de 100%"
+            aria-label="Restaurar zoom de 100%"
+            onClick={() => canvas.current?.zoom(1 / cam.current.zoom)}
+          >
+            {Math.round(camera.zoom * 100)}%
+          </button>
+          <IconButton label="Aumentar zoom" onClick={() => canvas.current?.zoom(1.25)}>
+            <Plus />
+          </IconButton>
+          <i />
+          <IconButton
+            label="Enquadrar conteúdo"
+            title="Enquadrar conteúdo (0)"
+            onClick={() => canvas.current?.fit()}
+          >
+            <Expand />
+          </IconButton>
+          {!present && (
+            <IconButton label="Atalhos do teclado" onClick={() => setHelp(true)}>
+              <CircleHelp />
+            </IconButton>
+          )}
+        </div>
+      </div>
+      <input
+        type="file"
+        ref={imageInput}
+        hidden
+        multiple
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        aria-label="Arquivo de imagem"
+        onChange={(e) => {
+          const files = [...(e.currentTarget.files ?? [])];
+          e.currentTarget.value = '';
+          void canvas.current?.images(files);
+        }}
+      />
+      {help && (
+        <Modal title="Atalhos do quadro" onClose={() => setHelp(false)}>
+          <div className="shortcut-list">
+            {[
+              ...tools.map((t) => [t.name, t.key]),
+              ['Mover o quadro', 'Espaço + arrastar'],
+              ['Zoom no cursor', 'Roda do mouse'],
+              ['Enquadrar conteúdo', '0'],
+              ['Desfazer / refazer', 'Ctrl+Z / Ctrl+Shift+Z'],
+              ['Colar uma imagem', 'Ctrl+V'],
+              ['Salvar / exportar', 'Ctrl+S / Ctrl+Shift+S'],
+              ['Concluir um texto', 'Ctrl+Enter'],
+              ['Excluir seleção', 'Delete'],
+            ].map(([n, k]) => (
+              <div key={n}>
+                <span>{n}</span>
+                <kbd>{k}</kbd>
+              </div>
+            ))}
+          </div>
+        </Modal>
+      )}
+      {exit && (
+        <Modal title="Salvar antes de sair?" onClose={() => setExit(null)}>
+          <p>Há alterações no quadro atual. Você pode salvá-las na pasta escolhida antes de sair.</p>
+          <div className="modal-buttons">
+            <button className="btn quiet" disabled={busy} onClick={() => setExit(null)}>
+              Continuar editando
+            </button>
+            <button className="btn outline" disabled={busy} onClick={() => void leave(exit)}>
+              Descartar
+            </button>
+            <button
+              className="btn primary"
+              disabled={busy}
+              onClick={async () => {
+                if (await persist()) void leave(exit);
+                else setExit(null);
+              }}
+            >
+              Salvar e sair
+            </button>
+          </div>
+        </Modal>
+      )}
+    </main>
+  );
+}

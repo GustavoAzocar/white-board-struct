@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-window",
+  "description": "Eventos e fechamento da janela de edição",
+  "windows": ["main"],
+  "permissions": ["core:default", "core:window:allow-destroy"]
+}

@@ -30,7 +30,7 @@ A roda do mouse aplica zoom sobre o cursor. A mão, a tecla Espaço com arraste 
 
 A extensão **.wbs** identifica um pacote ZIP versionado. O arquivo `board.json` guarda todos os objetos em coordenadas do quadro, o enquadramento, a grade e os vínculos do fluxograma. As imagens originais em PNG, JPEG, WebP ou GIF ficam em `assets/`. O registro compacto `card.json` permite listar título, quantidade de objetos e miniatura sem descompactar todas as imagens.
 
-A área visível e o nível de zoom não recortam o conteúdo salvo. No desktop, a gravação usa um arquivo temporário na mesma pasta. Se o arquivo tiver sido alterado externamente desde a abertura, o editor oferece a exportação da versão em uso.
+O pacote inclui os elementos fora da região visível e preserva o zoom escolhido no momento da gravação. No desktop, a gravação usa um arquivo temporário na mesma pasta. Se o arquivo tiver sido alterado externamente desde a abertura, o editor oferece a exportação da versão em uso.
 
 ## Executar
 
@@ -53,7 +53,7 @@ npm run build
 cargo test --locked --manifest-path src-tauri/Cargo.toml
 ```
 
-O teste de interface percorre desenho, edição, fluxograma, colagem pelo clipboard, gravação, listagem e abertura do arquivo em um segundo perfil sem acesso ao armazenamento do primeiro. Com a versão web compilada, execute:
+O teste de interface percorre desenho, edição, fluxograma, colagem pelo clipboard, gravação, listagem e abertura do arquivo em um segundo perfil sem acesso ao armazenamento do primeiro. Para executar com a versão web compilada, use os comandos abaixo.
 
 ```sh
 python -m pip install playwright
