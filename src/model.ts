@@ -78,6 +78,18 @@ export function appendMindMapTopic(map: MindMap, topic: MindMapTopic): MindMap {
   ) return map;
   return { ...map, topics: [...map.topics, topic] };
 }
+export function insertMindMapSibling(
+  map: MindMap, referenceId: string, topic: Pick<MindMapTopic, 'id' | 'label'>, placement: 'above' | 'below',
+): MindMap {
+  const index = map.topics.findIndex((existing) => existing.id === referenceId);
+  if (index < 0) return map;
+  const reference = map.topics[index];
+  const next = { ...topic, parentId: reference.parentId ?? map.rootId };
+  const inserted = appendMindMapTopic(map, next);
+  if (inserted === map || reference.parentId === null) return inserted;
+  const at = placement === 'above' ? index : index + 1;
+  return { ...map, topics: [...map.topics.slice(0, at), next, ...map.topics.slice(at)] };
+}
 export function renameMindMapTopic(map: MindMap, id: string, label: string): MindMap {
   const topic = map.topics.find((topic) => topic.id === id);
   if (!topic || topic.label === label || !label.trim() || label.length > MAX_MIND_MAP_LABEL) return map;
@@ -87,7 +99,7 @@ export function renameMindMapTopic(map: MindMap, id: string, label: string): Min
 const topicSize = { w: 192, h: 66 };
 const columnSpacing = topicSize.w + 70;
 const rowSpacing = topicSize.h + 23;
-export type MindMapNode = Bounds & { topic: MindMapTopic };
+export type MindMapNode = Bounds & { topic: MindMapTopic; level: number };
 export function layoutMindMap(map: MindMap) {
   const children = mindMapChildren(map);
   const root = map.topics.find((topic) => topic.id === map.rootId)!;
@@ -113,6 +125,7 @@ export function layoutMindMap(map: MindMap) {
   const rootY = centers.get(root.id)!;
   const nodes: MindMapNode[] = ordered.map(({ topic, depth }) => ({
     topic,
+    level: depth + 1,
     x: depth * columnSpacing - topicSize.w / 2,
     y: centers.get(topic.id)! - rootY - topicSize.h / 2,
     ...topicSize,
@@ -130,6 +143,37 @@ export function layoutMindMap(map: MindMap) {
     w: maxDepth * columnSpacing + topicSize.w, h: (leaves - 1) * rowSpacing + topicSize.h,
   };
   return { nodes, links, box };
+}
+
+const mindMapDirections = {
+  ArrowUp: { x: 0, y: -1 },
+  ArrowDown: { x: 0, y: 1 },
+  ArrowLeft: { x: -1, y: 0 },
+  ArrowRight: { x: 1, y: 0 },
+} as const;
+export type MindMapDirection = keyof typeof mindMapDirections;
+export function isMindMapDirection(key: string): key is MindMapDirection {
+  return Object.hasOwn(mindMapDirections, key);
+}
+export function findDirectionalMindMapTopic(map: MindMap, id: string, key: MindMapDirection) {
+  const { nodes } = layoutMindMap(map);
+  const from = nodes.find((node) => node.topic.id === id);
+  if (!from) return;
+  const origin = center(from), direction = mindMapDirections[key];
+  let best: string | undefined, distance = Infinity;
+  for (const node of nodes) {
+    const to = center(node), dx = to.x - origin.x, dy = to.y - origin.y;
+    const forward = dx * direction.x + dy * direction.y;
+    const across = dx * direction.y - dy * direction.x;
+    if (forward <= 0) continue;
+    // Favor the same visual row or column, then use the existing topic order for ties.
+    const score = forward ** 2 + 4 * across ** 2;
+    if (score < distance) {
+      best = node.topic.id;
+      distance = score;
+    }
+  }
+  return best;
 }
 
 export function blank(title = 'Quadro sem título'): Board {

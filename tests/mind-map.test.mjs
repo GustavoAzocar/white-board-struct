@@ -6,7 +6,7 @@ import { cardFromPrefix, pack, unpack } from '../src/archive.ts';
 import { createHistory, hasUnsavedContent, record, step } from '../src/history.ts';
 import {
   appendMindMapTopic, blank, bounds, createMindMap, edges, initialCamera,
-  layoutMindMap, mindMapChildren, renameMindMapTopic,
+  findDirectionalMindMapTopic, insertMindMapSibling, layoutMindMap, mindMapChildren, renameMindMapTopic,
 } from '../src/model.ts';
 import { copySelection, clipboardText, readClipboardText, pasteSelection } from '../src/selection-clipboard.ts';
 
@@ -124,4 +124,32 @@ test('duplicar ou colar um mapa remapeia a raiz e os pais sem mudar a hierarquia
   assert.equal(copy.topics[3].parentId, copy.topics[1].id);
   assert.equal(copy.x, map.x + 24);
   assert.equal(copy.y, map.y + 24);
+});
+
+test('criar irmão na raiz começa o primeiro nível e criar acima ou abaixo conserva a ordem', () => {
+  const root = createMindMap({ x: 0, y: 0 }, 'Materiais');
+  const concrete = insertMindMapSibling(root, root.rootId, { id: 'concreto', label: 'Concreto' }, 'below');
+  const steel = insertMindMapSibling(concrete, 'concreto', { id: 'aco', label: 'Aço' }, 'below');
+  const nested = appendMindMapTopic(steel, { id: 'agregados', parentId: 'concreto', label: 'Agregados' });
+  const withWood = insertMindMapSibling(nested, 'concreto', { id: 'madeira', label: 'Madeira' }, 'above');
+  const final = insertMindMapSibling(withWood, 'concreto', { id: 'vidro', label: 'Vidro' }, 'below');
+  assert.deepEqual(mindMapChildren(final).get(root.rootId).map(topic => topic.id),
+    ['madeira', 'concreto', 'vidro', 'aco']);
+  assert.equal(mindMapChildren(final).get('concreto')[0].id, 'agregados');
+  assert.equal(insertMindMapSibling(final, 'ausente', { id: 'solto', label: 'Solto' }, 'below'), final);
+  assert.equal(insertMindMapSibling(final, 'aco', { id: 'vidro', label: 'Vidro' }, 'above'), final);
+
+  const board = { ...blank(), items: [final] };
+  assert.deepEqual(unpack(pack(board, initialCamera)).board.items[0], final);
+});
+
+test('as setas escolhem um tópico na direção visível e preservam o nível da caixa', () => {
+  const { map, shallow, deep, slab } = example();
+  assert.equal(findDirectionalMindMapTopic(map, map.rootId, 'ArrowRight'), shallow.id);
+  assert.equal(findDirectionalMindMapTopic(map, shallow.id, 'ArrowDown'), deep.id);
+  assert.equal(findDirectionalMindMapTopic(map, shallow.id, 'ArrowRight'), slab.id);
+  assert.equal(findDirectionalMindMapTopic(map, slab.id, 'ArrowLeft'), shallow.id);
+  assert.equal(findDirectionalMindMapTopic(map, map.rootId, 'ArrowLeft'), undefined);
+  assert.equal(findDirectionalMindMapTopic(map, 'ausente', 'ArrowDown'), undefined);
+  assert.deepEqual(layoutMindMap(map).nodes.map(node => node.level), [1, 2, 3, 2]);
 });
