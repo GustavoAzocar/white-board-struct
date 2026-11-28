@@ -15,6 +15,12 @@ A roda do mouse aplica zoom sobre o cursor. A mão, a tecla Espaço com arraste 
 
 Cada traço, arraste, passagem da borracha ou edição de texto concluída ocupa um passo em **Desfazer**. **Esc** cancela a edição em andamento. Ao voltar ao conteúdo da última gravação, o indicador volta a **Salvo na pasta**. Você pode navegar e sair do quadro livremente. Para reabri-lo com o novo enquadramento, clique em **Salvar** depois de ajustar a vista.
 
+### Criar um mapa mental
+
+Escolha **Mapa mental** (G), clique onde deseja posicionar o tema central e dê um nome a ele. Selecione um tópico e clique em **Adicionar ramo** para criar um filho. A ordem de criação organiza os irmãos de cima para baixo.
+
+Use **Renomear tópico**, Enter com a seleção no quadro ou um duplo clique sobre o tópico para mudar seu nome. Arraste qualquer tópico com a ferramenta Selecionar para mover o mapa inteiro. Criar, renomear e mover são ações de **Desfazer**. **Salvar** e **Exportar** incluem todo o mapa no arquivo `.wbs`.
+
 ### Recuperar uma aula interrompida
 
 Após um segundo de pausa na edição, o editor guarda um rascunho local com o quadro inteiro, as imagens e o enquadramento. Isso inclui o texto ainda aberto para digitação. **Rascunho recuperável às…** confirma que a gravação terminou. Uma falha aparece no editor com a opção **Tentar novamente**.
@@ -25,7 +31,7 @@ Se o aplicativo fechar inesperadamente, abra a mesma biblioteca. Em **Rascunhos 
 | --- | --- |
 | Selecionar / mover a vista | V / H |
 | Caneta / marca-texto / borracha | P / M / E |
-| Texto / fluxograma / imagem | T / F / I |
+| Texto / fluxograma / mapa mental / imagem | T / F / G / I |
 | Encerrar edição de texto | Ctrl+Enter ou clique fora do texto |
 | Mover objeto selecionado | Setas, ou Shift+setas para passos maiores |
 | Copiar / recortar seleção | Ctrl+C / Ctrl+X |

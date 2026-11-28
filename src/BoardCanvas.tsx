@@ -1,7 +1,7 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import type { Ref, PointerEvent as ReactPointerEvent } from 'react';
 import { bounds, edges, fit, removeItems, uid, world, zoomAt } from './model';
-import type { Board, Camera, Caption, Figure, Ink, Item, Point, ShapeKind, Tool } from './model';
+import type { Board, Camera, Caption, Figure, Ink, Item, MindMap, Point, ShapeKind, Tool } from './model';
 import { checkImageCapacity } from './archive';
 import { imageAsset, Scene } from './scene';
 import { useSelectionClipboard } from './use-selection-clipboard';
@@ -34,7 +34,10 @@ type Props = {
   setTool: (v: Tool) => void;
   brush: Brush;
   selected: string | null;
-  select: (v: string | null) => void;
+  topicId?: string;
+  select: (v: string | null, topicId?: string) => void;
+  onCreateMap: (at: Point) => void;
+  onRenameTopic: (map: MindMap, topicId: string) => void;
   present: boolean;
   notice: (s: string) => void;
   api: Ref<CanvasActions>;
@@ -394,7 +397,10 @@ export function BoardCanvas(p: Props) {
       }
     }
     if (p.tool === 'select') {
-      p.select(id);
+      const topicId = item?.kind === 'mind-map'
+        ? node.closest('[data-topic]')?.getAttribute('data-topic') ?? item.rootId
+        : undefined;
+      p.select(id, topicId);
       if (item && item.kind !== 'edge')
         gesture.current = { type: 'move', id: e.pointerId, start: w, original: item, item };
       else if (!id) {
@@ -428,6 +434,10 @@ export function BoardCanvas(p: Props) {
     }
     if (p.tool === 'text') {
       begin({ kind: 'text', id: uid(), ...w, color: p.brush.color, size: p.brush.size, text: '' }, true);
+      return;
+    }
+    if (p.tool === 'mind-map') {
+      p.onCreateMap(w);
       return;
     }
     if (p.tool === 'shape') {
@@ -576,9 +586,14 @@ export function BoardCanvas(p: Props) {
         }}
         onDoubleClick={(e) => {
           if (p.present || p.tool !== 'select') return;
-          const id = atItem(e.clientX, e.clientY);
+          const hit = document.elementFromPoint(e.clientX, e.clientY);
+          const id = hit?.closest('[data-item]')?.getAttribute('data-item');
           const i = p.current().items.find((i) => i.id === id);
           if (i?.kind === 'text' || i?.kind === 'shape') begin(i);
+          if (i?.kind === 'mind-map') {
+            const topicId = hit?.closest('[data-topic]')?.getAttribute('data-topic') ?? i.rootId;
+            p.onRenameTopic(i, topicId);
+          }
         }}
       >
         {shown.grid && (
@@ -599,7 +614,14 @@ export function BoardCanvas(p: Props) {
           </>
         )}
         <g transform={`translate(${tx} ${ty}) scale(${z})`}>
-          <Scene board={shown} />
+          <Scene
+            board={shown}
+            focusedTopic={
+              !p.present && p.tool === 'select' && p.selected && p.topicId
+                ? { mapId: p.selected, topicId: p.topicId }
+                : undefined
+            }
+          />
           {box && (
             <g>
               <rect

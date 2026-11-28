@@ -661,6 +661,7 @@ kbd {
 .cursor-pen,
 .cursor-marker,
 .cursor-shape,
+.cursor-mind-map,
 .cursor-connect,
 .cursor-eraser {
   cursor: crosshair;
@@ -733,6 +734,10 @@ kbd {
   width: max-content;
 }
 .property-name {
+  max-width: 18ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 14px;
   font-weight: 600;
   padding-right: 8px;
