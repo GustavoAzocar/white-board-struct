@@ -19,7 +19,7 @@ import { blank, initialCamera, lesson } from './model';
 import { canPick, importPackage, listCards, native, openWorkspace, workspaceOptions } from './storage';
 import type { Entry, LibraryEntry, Mode, OpenBoard, Workspace } from './storage';
 import { Brand, IconButton, OpenFileButton, errorMessage } from './ui';
-import { useDesktopOpen } from './useDesktopOpen';
+import { DesktopOpen } from './DesktopOpen';
 import { RecoveryList } from './RecoveryList';
 
 function GeometryPlate() {
@@ -330,7 +330,6 @@ export function Library({
     onBoard(next);
     if (next.imported) notice('Arquivo aberto. Salve para adicionar uma cópia à sua biblioteca.');
   }
-  useDesktopOpen(space, !reading, openBoard, notice);
   useEffect(() => () => { opening.current = false; }, []);
   async function open(from: Entry | File) {
     if (opening.current) return;
@@ -356,6 +355,7 @@ export function Library({
   return (
     <Shell>
       <main className="library-main">
+        <DesktopOpen space={space} ready={!reading} open={openBoard} notice={notice} />
         <div className="section-trail">
           <LayoutGrid size={15} /> Biblioteca
         </div>

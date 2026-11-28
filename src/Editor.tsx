@@ -30,7 +30,7 @@ import {
   PenLine,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { useDesktopOpen } from './useDesktopOpen';
+import { DesktopOpen } from './DesktopOpen';
 import { BoardCanvas } from './BoardCanvas';
 import type { Brush, CanvasActions } from './BoardCanvas';
 import { colors, removeItems } from './model';
@@ -327,8 +327,6 @@ export function Editor({
     if (hasUnsavedContent(latest.current)) setExit(where);
     else void leave(where);
   }
-  useDesktopOpen(space, !busy && !exit && !conflict && !help, requestLeave, notice);
-
   async function openFile(source: File) {
     if (lock.current) return;
     lock.current = 'read';
@@ -399,7 +397,7 @@ export function Editor({
   }, []);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (help || exit || conflict) return;
+      if (help || exit || conflict || (e.target instanceof Element && e.target.closest('dialog'))) return;
       const target = e.target instanceof Element ? e.target : null,
         editing = !!target?.closest('input,textarea,select,[contenteditable=true]'),
         cmd = e.ctrlKey || e.metaKey;
@@ -507,6 +505,7 @@ export function Editor({
   }
   return (
     <main className={'editor' + (present ? ' presenting' : '')}>
+      <DesktopOpen space={space} ready={!busy && !exit && !conflict && !help} open={requestLeave} notice={notice} />
       {!present && (
         <header className="editor-header">
           <div className="doc-identity">

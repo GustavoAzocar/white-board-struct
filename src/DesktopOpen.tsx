@@ -1,14 +1,16 @@
-import { useEffect, useReducer, useRef } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 import { readDesktopOpen } from './storage';
 import type { OpenBoard, Workspace } from './storage';
-import { errorMessage } from './ui';
+import { Modal, errorMessage } from './ui';
 
 // The library and editor replace each other in the same webview. Finish an accepted
 // request before the next screen checks the native queue.
 let delivery = Promise.resolve();
 
-export function useDesktopOpen(space: Workspace, ready: boolean,
-  open: (board: OpenBoard) => void, notice: (message: string) => void) {
+export function DesktopOpen({ space, ready, open, notice }: {
+  space: Workspace; ready: boolean; open: (board: OpenBoard) => void; notice: (message: string) => void;
+}) {
+  const [error, setError] = useState('');
   const [signal, wake] = useReducer((n: number) => n + 1, 0);
   const receive = useRef(open);
   receive.current = open;
@@ -27,7 +29,7 @@ export function useDesktopOpen(space: Workspace, ready: boolean,
 
   useEffect(() => {
     const bridge = window.__TAURI__?.core;
-    if (!bridge || !ready || !signal) return;
+    if (!bridge || !ready || !signal || error) return;
     let active = true;
     async function deliver() {
       if (!active || !bridge) return;
@@ -36,9 +38,9 @@ export function useDesktopOpen(space: Workspace, ready: boolean,
       let board: OpenBoard | undefined;
       try {
         board = await readDesktopOpen(space, id);
-      } catch (error) {
+      } catch (cause) {
         if (!active) return;
-        notice(errorMessage(error));
+        setError(errorMessage(cause));
       }
       if (!active) return; // The new screen can still read the same native request.
       if (board) receive.current(board);
@@ -47,5 +49,16 @@ export function useDesktopOpen(space: Workspace, ready: boolean,
     }
     delivery = delivery.then(deliver).catch((e) => { if (active) notice(errorMessage(e)); });
     return () => { active = false; };
-  }, [space, ready, signal, notice]);
+  }, [space, ready, signal, error, notice]);
+
+  if (!error) return null;
+  const close = () => setError('');
+  return (
+    <Modal title="Não foi possível abrir o quadro" descriptionId="desktop-open-reason" onClose={close}>
+      <p id="desktop-open-reason">{error}</p>
+      <div className="modal-buttons">
+        <button className="btn primary" aria-describedby="desktop-open-reason" onClick={close}>Fechar aviso</button>
+      </div>
+    </Modal>
+  );
 }

@@ -34,26 +34,42 @@ class LinuxWindow:
         import pyatspi
         self.desktop = pyatspi.Registry.getDesktop(0)
 
-    def find(self, name, contains=False):
+    def elements(self):
         todo = list(self.desktop)
         while todo:
             item = todo.pop()
             try:
-                label = item.name or ""
-                if (name in label if contains else name == label):
-                    return item
-                if contains:
-                    # WebKitGTK exposes static live-region text through AT-SPI Text.
-                    # Controls such as the library button have an accessible name.
-                    try:
-                        if name in item.queryText().getText(0, -1):
-                            return item
-                    except (NotImplementedError, AttributeError):
-                        pass
                 todo.extend(child for child in item if child is not None)
+                yield item
+            except Exception:
+                continue
+
+    def find(self, name, contains=False):
+        for item in self.elements():
+            try:
+                if not contains:
+                    if item.name == name:
+                        return item
+                else:
+                    # WebKit may expose a message through its accessible description
+                    # or Text interface instead of the name of a static element.
+                    if name in (item.name or "") or name in (item.description or ""):
+                        return item
+                    if name in item.queryText().getText(0, -1):
+                        return item
             except Exception:
                 continue
         return None
+
+    def diagnostics(self):
+        for item in self.elements():
+            try:
+                name = item.name or ""
+                description = item.description or ""
+                if name or description:
+                    print(item.getRoleName(), name[:160], description[:220], flush=True)
+            except Exception:
+                continue
 
     def click(self, name):
         item = until(lambda: self.find(name), name)
@@ -159,8 +175,10 @@ def check(package, root):
             assert json.loads(archive.read("board.json"))["board"]["title"] == "Recebida de outra turma"
         assert external.read_bytes() == original
         launch(invalid)
-        until(lambda: ui.find("v97", contains=True), "aviso de versão incompatível")
-        assert ui.title() == "Aula da biblioteca"
+        until(lambda: ui.find("Fechar aviso"), "aviso ao abrir arquivo incompatível")
+        until(lambda: ui.find("v97", contains=True), "motivo da incompatibilidade")
+        ui.click("Fechar aviso")
+        until(lambda: ui.title() == "Aula da biblioteca", "aula preservada após o aviso")
         launch(external)
         until(lambda: ui.title() == "Recebida de outra turma", "segundo arquivo externo")
         launch(member)
@@ -170,6 +188,10 @@ def check(package, root):
         until(lambda: ui.find("Novo quadro"), "biblioteca acessível")
         assert len(list(library.glob("*.wbs"))) == 2
         print("Pacote verificado com abertura inicial e segunda ativação, cancelamento, cópia, descarte e versão incompatível.")
+    except Exception:
+        if not WINDOWS:
+            ui.diagnostics()
+        raise
     finally:
         if old is None:
             config.unlink(missing_ok=True)
