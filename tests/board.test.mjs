@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { cardFromPrefix, filename, HEADER_SIZE, pack, unpack } from '../src/archive.ts';
+import {
+  cardFromPrefix,
+  checkImageCapacity,
+  filename,
+  HEADER_SIZE,
+  pack,
+  unpack,
+} from '../src/archive.ts';
 import { blank, edges, fit, initialCamera, lesson, removeItems, world, zoomAt } from '../src/model.ts';
 
 const png = Uint8Array.from(
@@ -132,4 +139,20 @@ test('zoom preserva o ponto sob o cursor em coordenadas negativas e enquadrament
 test('nomes portáteis removem separadores e diferenciam quadros com o mesmo título', () => {
   assert.equal(filename('  Aula / 5: estudo?', 'abcd1234-9'), 'Aula 5 estudo - abcd1234.wbs');
   assert.notEqual(filename('Aula', 'abcd1234'), filename('Aula', 'efgh5678'));
+});
+
+test('a última referência libera a imagem e o limite é verificado antes da inserção', () => {
+  const b = blank();
+  b.assets.foto = { mime: 'image/png', bytes: png };
+  const photo = { kind: 'image', asset: 'foto', alt: 'Foto', x: 0, y: 0, w: 50, h: 60 };
+  b.items = [
+    { ...photo, id: 'primeira' },
+    { ...photo, id: 'segunda' },
+  ];
+  const one = removeItems(b, new Set(['primeira'])),
+    empty = removeItems(one, new Set(['segunda']));
+  assert.equal(one.assets.foto, b.assets.foto);
+  assert.deepEqual(empty.assets, {});
+  assert.throws(() => checkImageCapacity(one, 96 * 1024 * 1024), /96 MiB/);
+  assert.doesNotThrow(() => checkImageCapacity(empty, 96 * 1024 * 1024));
 });

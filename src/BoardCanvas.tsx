@@ -2,6 +2,7 @@ import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } fro
 import type { Ref, PointerEvent as ReactPointerEvent } from 'react';
 import { bounds, edges, fit, removeItems, uid, world, zoomAt } from './model';
 import type { Board, Camera, Caption, Figure, Ink, Item, Point, ShapeKind, Tool } from './model';
+import { checkImageCapacity } from './archive';
 import { imageAsset, Scene } from './scene';
 
 export const shapeNames: Record<ShapeKind, string> = {
@@ -128,11 +129,15 @@ export function BoardCanvas(p: Props) {
     const maxW = Math.min(560, view.w * 0.58) / camera.current.zoom,
       maxH = Math.min(420, view.h * 0.55) / camera.current.zoom;
     try {
+      const additionalBytes = files.reduce((total, f) => total + f.size, 0);
+      const before = p.current();
+      checkImageCapacity(before, additionalBytes);
       const images = await Promise.all(files.map(imageAsset));
       if (!host.current) return;
       const b = p.current(),
         assets = { ...b.assets },
         items = [...b.items];
+      if (b !== before) checkImageCapacity(b, additionalBytes);
       let last = '';
       images.forEach(({ asset, w, h }, idx) => {
         const key = uid(),

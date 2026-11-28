@@ -62,11 +62,18 @@ export function zoomAt(
   const at = world(screen, camera, view);
   return { zoom, x: at.x - (screen.x - view.w / 2) / zoom, y: at.y - (screen.y - view.h / 2) / zoom };
 }
+export function usedImageIds(items: Item[]): Set<string> {
+  return new Set(items.filter((i) => i.kind === 'image').map((i) => i.asset));
+}
 export function removeItems(board: Board, ids: Set<string>): Board {
   const items = board.items.filter(
     (i) => !ids.has(i.id) && !(i.kind === 'edge' && (ids.has(i.from) || ids.has(i.to))),
   );
-  return items.length === board.items.length ? board : { ...board, items };
+  if (items.length === board.items.length) return board;
+  if (!board.items.some((i) => i.kind === 'image' && ids.has(i.id))) return { ...board, items };
+  const used = usedImageIds(items);
+  const assets = Object.fromEntries(Object.entries(board.assets).filter(([key]) => used.has(key)));
+  return { ...board, items, assets };
 }
 export function pathData(ink: Ink): string {
   const pts = ink.points;

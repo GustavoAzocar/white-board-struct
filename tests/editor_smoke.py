@@ -191,6 +191,38 @@ def check_workspace_switching(browser, url):
     context.close()
 
 
+
+def check_touch_viewport(browser, url):
+    context = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True)
+    page = context.new_page()
+    page.set_default_timeout(6500)
+    editor_on(page, url)
+    button(page, "Novo quadro").click()
+    assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+    touch = context.new_cdp_session(page)
+
+    def dispatch(kind, points):
+        touch.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [
+            {"id": i + 1, "x": x, "y": y} for i, (x, y) in enumerate(points)
+        ]})
+
+    dispatch("touchStart", [(130, 380), (250, 380)])
+    dispatch("touchMove", [(100, 402), (285, 402)])
+    dispatch("touchEnd", [])
+    assert int(page.get_by_label("Restaurar zoom de 100%").inner_text().strip("%")) > 100
+    expect(page.locator('[data-kind="ink"]')).to_have_count(0)
+    for title in ("Aula móvel", "Aula revisada"):
+        name = page.get_by_label("Título do quadro")
+        name.fill(title)
+        name.press("Enter")
+        button(page, "Salvar").click()
+        expect(page.get_by_text("Salvo na pasta", exact=True)).to_be_visible()
+    button(page, "Voltar para Meus quadros").click()
+    expect(page.locator(".board-card")).to_have_count(1)
+    expect(page.locator(".board-card h3")).to_have_text("Aula revisada")
+    context.close()
+
+
 def main():
     url = "http://127.0.0.1:4383"
     server = subprocess.Popen(["node", "node_modules/vite/bin/vite.js", "preview", "--host", "127.0.0.1", "--port", "4383", "--strictPort"], cwd=ROOT)
@@ -206,6 +238,7 @@ def main():
             browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH") or None, args=["--no-sandbox", "--disable-dev-shm-usage"])
             run(browser, url, Path(tmp))
             check_workspace_switching(browser, url)
+            check_touch_viewport(browser, url)
             browser.close()
         print("Editor, biblioteca, clipboard e portabilidade verificados.")
     finally:

@@ -424,15 +424,28 @@ export function Editor({
             </div>
             <button
               className="btn quiet export-button"
+              aria-label="Exportar"
+              title="Exportar quadro (Ctrl+Shift+S)"
               onClick={() => void persist(true)}
               disabled={busy}
             >
               <ArrowDownToLine /> <span>Exportar</span>
             </button>
-            <button className="btn outline" onClick={() => presentation(true)}>
+            <button
+              className="btn outline"
+              aria-label="Apresentar"
+              title="Apresentar quadro"
+              onClick={() => presentation(true)}
+            >
               <Play /> <span>Apresentar</span>
             </button>
-            <button className="btn primary" onClick={() => void persist()} disabled={busy}>
+            <button
+              className="btn primary"
+              aria-label="Salvar"
+              title="Salvar quadro (Ctrl+S)"
+              onClick={() => void persist()}
+              disabled={busy}
+            >
               <Save /> <span>Salvar</span>
             </button>
           </div>

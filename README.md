@@ -28,6 +28,8 @@ A roda do mouse aplica zoom sobre o cursor. A mão, a tecla Espaço com arraste 
 
 ## Arquivo portátil
 
+Cada imagem pode ocupar até 24 MiB, com até 96 MiB de imagens por quadro.
+
 A extensão **.wbs** identifica um pacote ZIP versionado. O arquivo `board.json` guarda todos os objetos em coordenadas do quadro, o enquadramento, a grade e os vínculos do fluxograma. As imagens originais em PNG, JPEG, WebP ou GIF ficam em `assets/`. O registro compacto `card.json` permite listar título, quantidade de objetos e miniatura sem descompactar todas as imagens.
 
 O pacote inclui os elementos fora da região visível e preserva o zoom escolhido no momento da gravação. No desktop, a gravação usa um arquivo temporário na mesma pasta. Se o arquivo tiver sido alterado externamente desde a abertura, o editor oferece a exportação da versão em uso.

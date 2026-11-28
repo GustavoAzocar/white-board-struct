@@ -1,5 +1,6 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import type { Zippable } from 'fflate';
+import { usedImageIds } from './model.ts';
 import type { Asset, Board, Camera, Item } from './model.ts';
 
 export const EXT = '.wbs';
@@ -106,18 +107,25 @@ export function cardFromPrefix(bytes: Uint8Array): Card | undefined {
     return;
   }
 }
+export function checkImageCapacity(board: Board, additionalBytes = 0) {
+  const ids = usedImageIds(board.items);
+  let total = additionalBytes;
+  for (const key of ids) {
+    const asset = board.assets[key];
+    if (!asset || !Object.hasOwn(imageTypes, asset.mime))
+      throw new Error('Uma imagem do quadro está indisponível.');
+    total += asset.bytes.length;
+  }
+  if (total > MAX_ASSETS) throw new Error('As imagens deste quadro excedem 96 MiB no total.');
+  return ids;
+}
 export function pack(board: Board, camera: Camera, preview?: string): Uint8Array<ArrayBuffer> {
   const card: Card = { title: board.title, count: board.items.length };
   if (preview && preview.length < 57000) card.preview = preview;
   const entries: Zippable = { 'card.json': [strToU8(JSON.stringify(card)), { level: 0 }] };
-  const assetIds = new Set(board.items.filter((i) => i.kind === 'image').map((i) => i.asset));
   const assets: Record<string, string> = {};
-  let total = 0;
-  for (const key of assetIds) {
+  for (const key of checkImageCapacity(board)) {
     const asset = board.assets[key];
-    if (!asset || !imageTypes[asset.mime]) throw new Error('Uma imagem do quadro está indisponível.');
-    total += asset.bytes.length;
-    if (total > MAX_ASSETS) throw new Error('As imagens deste quadro excedem 96 MiB no total.');
     assets[key] = asset.mime;
     entries[`assets/${key}.${imageTypes[asset.mime]}`] = [asset.bytes, { level: 0 }];
   }
@@ -185,7 +193,7 @@ export function unpack(raw: Uint8Array): { board: Board; camera: Camera } {
   const shapes = new Set(items.filter((i) => i.kind === 'shape').map((i) => i.id));
   const assets: Record<string, Asset> = {};
   let imageBytes = 0;
-  for (const key of new Set(items.filter((i) => i.kind === 'image').map((i) => i.asset))) {
+  for (const key of usedImageIds(items)) {
     const mime = b.assets[key];
     if (typeof mime !== 'string' || !Object.hasOwn(imageTypes, mime)) throw broken();
     const bytes = entries[`assets/${key}.${imageTypes[mime]}`];
