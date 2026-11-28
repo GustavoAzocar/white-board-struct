@@ -14,6 +14,7 @@ export type Brush = { color: string; width: number; size: number; shape: ShapeKi
 export type CanvasActions = {
   finish(): void;
   cancel(): void;
+  hasPending(): boolean;
   fit(): void;
   zoom(factor: number): void;
   images(files: File[]): Promise<void>;
@@ -23,6 +24,7 @@ type Props = {
   board: Board;
   current: () => Board;
   change: (b: Board) => void;
+  onPendingChange: (pending: boolean) => void;
   camera: Camera;
   onCamera: (v: Camera) => void;
   tool: Tool;
@@ -47,6 +49,17 @@ type Gesture =
     }
   | { type: 'erase'; id: number; ids: Set<string> };
 type Edit = { item: Caption | Figure; value: string; fresh: boolean };
+function gestureChanged(g: Gesture | null): boolean {
+  if (g?.type === 'erase') return g.ids.size > 0;
+  if (g?.type === 'move' || g?.type === 'resize') return g.item !== g.original;
+  return g?.type === 'ink';
+}
+function textChanged(edit: Edit | null): boolean {
+  if (!edit) return false;
+  if (edit.fresh) return !!edit.value.trim();
+  const original = edit.item.kind === 'text' ? edit.item.text : edit.item.label;
+  return edit.value !== original && edit.value.trimEnd() !== original;
+}
 export function BoardCanvas(p: Props) {
   const host = useRef<HTMLDivElement>(null),
     area = useRef<SVGSVGElement>(null);
@@ -60,8 +73,19 @@ export function BoardCanvas(p: Props) {
     [source, setSource] = useState<string | null>(null);
   const [edit, setEdit] = useState<Edit | null>(null),
     editRef = useRef<Edit | null>(null);
+  const pending = draft !== null || textChanged(edit);
+  useLayoutEffect(() => {
+    p.onPendingChange(pending);
+  }, [p.onPendingChange, pending]);
   const field = useRef<HTMLTextAreaElement>(null),
     pointer = useRef<Point | null>(null);
+  const editingId = edit?.item.id;
+  useLayoutEffect(() => {
+    const session = editRef.current;
+    if (!session || !field.current) return;
+    field.current.focus({ preventScroll: true });
+    if (!session.fresh) field.current.select();
+  }, [editingId]);
   const camera = useRef(p.camera);
   camera.current = p.camera;
   const setCamera = (v: Camera) => {
@@ -87,13 +111,12 @@ export function BoardCanvas(p: Props) {
     const e = editRef.current;
     if (!e) return;
     editTo(null);
+    if (!textChanged(e)) return;
     const b = p.current(),
       value = e.value.trimEnd();
     if (e.fresh) {
-      if (value.trim()) {
-        p.change({ ...b, items: [...b.items, { ...e.item, text: value } as Caption] });
-        p.select(e.item.id);
-      }
+      p.change({ ...b, items: [...b.items, { ...e.item, text: value } as Caption] });
+      p.select(e.item.id);
       return;
     }
     const old = b.items.find((i) => i.id === e.item.id);
@@ -107,10 +130,6 @@ export function BoardCanvas(p: Props) {
   function begin(item: Caption | Figure, fresh = false) {
     editTo({ item, value: item.kind === 'text' ? item.text : item.label, fresh });
     p.select(item.id);
-    requestAnimationFrame(() => {
-      field.current?.focus();
-      if (!fresh) field.current?.select();
-    });
   }
   function resetGesture() {
     gesture.current = null;
@@ -118,13 +137,34 @@ export function BoardCanvas(p: Props) {
     setMoving(false);
   }
   function cancel() {
+    touches.current.clear();
     resetGesture();
     editTo(null);
     setSource(null);
   }
+  function finishGesture() {
+    const g = gesture.current;
+    if (!g) return;
+    resetGesture();
+    if (!gestureChanged(g)) return;
+    const b = p.current();
+    if (g.type === 'ink') p.change({ ...b, items: [...b.items, g.item] });
+    if (g.type === 'erase') p.change(removeItems(b, g.ids));
+    if (g.type === 'move' || g.type === 'resize') {
+      const item = b.items.find((i) => i.id === g.item.id);
+      if (!item || item.kind === 'edge') return;
+      if (g.type === 'move') p.change(changeItem(b, { ...item, x: g.item.x, y: g.item.y }));
+      else if ('w' in item && 'w' in g.item)
+        p.change(changeItem(b, { ...item, w: g.item.w, h: g.item.h }));
+    }
+  }
+  function finish() {
+    finishGesture();
+    finishEdit();
+  }
   async function insertImages(files: File[], point?: Point) {
     if (!files.length || p.present) return;
-    finishEdit();
+    finish();
     const at = point ?? { x: camera.current.x, y: camera.current.y };
     const maxW = Math.min(560, view.w * 0.58) / camera.current.zoom,
       maxH = Math.min(420, view.h * 0.55) / camera.current.zoom;
@@ -166,8 +206,9 @@ export function BoardCanvas(p: Props) {
     }
   }
   useImperativeHandle(p.api, () => ({
-    finish: finishEdit,
+    finish,
     cancel,
+    hasPending: () => gestureChanged(gesture.current) || textChanged(editRef.current),
     fit: () => setCamera(fit(p.current().items, view)),
     zoom: (factor) => setCamera(zoomAt(camera.current, factor, { x: view.w / 2, y: view.h / 2 }, view)),
     images: (files) => insertImages(files),
@@ -235,7 +276,8 @@ export function BoardCanvas(p: Props) {
     };
     const blur = () => {
       space.current = false;
-      setMoving(false);
+      touches.current.clear();
+      resetGesture();
     };
     const paste = (e: ClipboardEvent) => {
       const fromCanvas = e.target === pasteTarget.current;
@@ -442,25 +484,23 @@ export function BoardCanvas(p: Props) {
     const i = g.original,
       dx = w.x - g.start.x,
       dy = w.y - g.start.y;
-    if (g.type === 'move') g.item = { ...i, x: i.x + dx, y: i.y + dy };
+    if (dx === 0 && dy === 0) g.item = i;
+    else if (g.type === 'move') g.item = { ...i, x: i.x + dx, y: i.y + dy };
     else if (i.kind === 'image' || i.kind === 'shape') {
       const width = Math.max(20, i.w + dx);
-      g.item = { ...i, w: width, h: i.kind === 'image' ? (i.h * width) / i.w : Math.max(20, i.h + dy) };
+      const height = i.kind === 'image'
+        ? (width === i.w ? i.h : (i.h * width) / i.w)
+        : Math.max(20, i.h + dy);
+      g.item = width === i.w && height === i.h ? i : { ...i, w: width, h: height };
     }
-    setDraft(changeItem(b, g.item));
+    setDraft(g.item === i ? null : changeItem(b, g.item));
   }
   function pointerUp(e: ReactPointerEvent<SVGSVGElement>, cancelled = false) {
-    touches.current.delete(e.pointerId);
+    const wasTouch = touches.current.delete(e.pointerId);
     const g = gesture.current;
-    if (!g || (g.type !== 'pinch' && g.id !== e.pointerId)) return;
-    const b = p.current();
-    if (!cancelled) {
-      if (g.type === 'ink') p.change({ ...b, items: [...b.items, g.item] });
-      if (g.type === 'erase' && g.ids.size) p.change(removeItems(b, g.ids));
-      if ((g.type === 'move' || g.type === 'resize') && g.item !== g.original)
-        p.change(changeItem(b, g.item));
-    }
-    resetGesture();
+    if (!g || (g.type === 'pinch' ? !wasTouch : g.id !== e.pointerId)) return;
+    if (cancelled) resetGesture();
+    else finishGesture();
   }
   const shown = draft ?? p.board,
     selected = shown.items.find((i) => i.id === (source ?? p.selected));
@@ -501,9 +541,7 @@ export function BoardCanvas(p: Props) {
         onPointerMove={pointerMove}
         onPointerUp={(e) => pointerUp(e)}
         onPointerCancel={(e) => pointerUp(e, true)}
-        onLostPointerCapture={(e) => {
-          if (gesture.current && !touches.current.has(e.pointerId)) pointerUp(e, true);
-        }}
+        onLostPointerCapture={(e) => pointerUp(e, true)}
         onPointerLeave={() => {
           pointer.current = null;
         }}

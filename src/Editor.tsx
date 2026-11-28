@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
   ArrowLeft,
@@ -34,6 +34,8 @@ import { BoardCanvas } from './BoardCanvas';
 import type { Brush, CanvasActions } from './BoardCanvas';
 import { colors, removeItems } from './model';
 import type { Board, Camera, ShapeKind, Tool } from './model';
+import { createHistory, hasUnsavedContent, markSaved, record, step } from './history';
+import type { BoardHistory } from './history';
 import { filename, pack } from './archive';
 import { exportPackage, importPackage } from './storage';
 import type { OpenBoard, Workspace } from './storage';
@@ -42,6 +44,8 @@ import { IconButton, Mark, Modal, OpenFileButton, errorMessage } from './ui';
 
 type Destination = 'library' | 'close' | OpenBoard;
 type FileOperation = 'read' | 'write' | null;
+const editedTitle = (value: string, original: string) =>
+  value === original ? original : value.trim() || 'Quadro sem título';
 const tools: { id: Tool | 'image'; name: string; key: string; icon: LucideIcon }[] = [
   { id: 'select', name: 'Selecionar', key: 'V', icon: MousePointer2 },
   { id: 'hand', name: 'Mover quadro', key: 'H', icon: Hand },
@@ -81,14 +85,15 @@ export function Editor({
   onBack: () => void;
   notice: (s: string) => void;
 }) {
-  const [board, setBoard] = useState(initial.board),
-    latest = useRef(board);
+  const [timeline, setTimeline] = useState(() =>
+    createHistory(initial.board, initial.imported && !initial.entry ? null : initial.board),
+  );
+  const latest = useRef(timeline);
+  const board = timeline.present;
   const [camera, setCameraState] = useState(initial.camera),
     cam = useRef(camera);
   const [entry, setEntry] = useState(initial.entry),
     file = useRef(initial.entry);
-  const [saved, setSaved] = useState<Board | null>(initial.entry ? initial.board : null);
-  const savedCamera = useRef(initial.camera);
   const [tool, setTool] = useState<Tool>('pen'),
     [brush, setBrush] = useState<Brush>({ color: colors[1][1], width: 4, size: 30, shape: 'process' });
   const [selected, select] = useState<string | null>(null),
@@ -100,46 +105,33 @@ export function Editor({
   const [title, setTitle] = useState(board.title),
     input = useRef<HTMLInputElement>(null),
     imageInput = useRef<HTMLInputElement>(null);
-  const undoStack = useRef<Board[]>([]),
-    redoStack = useRef<Board[]>([]),
-    canvas = useRef<CanvasActions>(null);
-  const current = useCallback(() => latest.current, []);
-  const change = useCallback((next: Board) => {
-    if (next === latest.current) return;
-    undoStack.current.push(latest.current);
-    if (undoStack.current.length > 80) undoStack.current.shift();
-    redoStack.current = [];
-    latest.current = next;
-    setBoard(next);
+  const canvas = useRef<CanvasActions>(null);
+  const [canvasPending, setCanvasPending] = useState(false);
+  const current = useCallback(() => latest.current.present, []);
+  const update = useCallback((next: BoardHistory) => {
+    if (next !== latest.current) {
+      latest.current = next;
+      setTimeline(next);
+    }
   }, []);
+  const change = useCallback((next: Board) => update(record(latest.current, next)), [update]);
   const onCamera = useCallback((next: Camera) => {
     cam.current = next;
     setCameraState(next);
   }, []);
-  useEffect(() => {
-    setTitle(board.title);
-  }, [board.title]);
   const item = board.items.find((i) => i.id === selected);
-  const dirty =
-    board !== saved ||
-    (entry &&
-      (camera.x !== savedCamera.current.x ||
-        camera.y !== savedCamera.current.y ||
-        camera.zoom !== savedCamera.current.zoom));
-  const needsGuard =
-    !!dirty &&
-    (!!entry ||
-      !!saved ||
-      !!board.items.length ||
-      !!initial.imported ||
-      board.title !== 'Quadro sem título' ||
-      board.grid !== initial.board.grid);
-  const guard = useRef(needsGuard);
-  guard.current = needsGuard;
+  const pending = canvasPending || editedTitle(title, board.title) !== board.title;
+  const dirty = useMemo(() => hasUnsavedContent(timeline), [timeline]) || pending;
+  const hasPendingInput = useCallback(() => {
+    const original = current().title;
+    return !!canvas.current?.hasPending() ||
+      editedTitle(input.current?.value ?? original, original) !== original;
+  }, [current]);
   function applyTitle() {
-    const value = (input.current?.value ?? latest.current.title).trim() || 'Quadro sem título';
+    const b = current();
+    const value = editedTitle(input.current?.value ?? b.title, b.title);
     setTitle(value);
-    if (value !== latest.current.title) change({ ...latest.current, title: value });
+    if (value !== b.title) change({ ...b, title: value });
   }
   function flush() {
     canvas.current?.finish();
@@ -147,14 +139,10 @@ export function Editor({
   }
   function history(forward = false) {
     canvas.current?.cancel();
-    const from = forward ? redoStack.current : undoStack.current,
-      to = forward ? undoStack.current : redoStack.current;
-    const next = from.pop();
-    if (!next) return;
-    to.push(latest.current);
-    latest.current = next;
-    setBoard(next);
-    setTitle(next.title);
+    const next = step(latest.current, forward ? 'redo' : 'undo');
+    if (next === latest.current) return;
+    update(next);
+    setTitle(next.present.title);
     select(null);
   }
   function activate(next: Tool | 'image') {
@@ -169,20 +157,20 @@ export function Editor({
   function recolor(color: string) {
     setBrush((b) => ({ ...b, color }));
     if (tool === 'select' && item && 'color' in item && item.color !== color) {
-      const b = latest.current;
+      const b = current();
       change({ ...b, items: b.items.map((i) => (i.id === item.id ? { ...item, color } : i)) });
     }
   }
   function eraseSelected() {
     if (selected) {
-      change(removeItems(latest.current, new Set([selected])));
+      change(removeItems(current(), new Set([selected])));
       select(null);
     }
   }
   async function persist(copy = false): Promise<boolean> {
     if (lock.current) return false;
     flush();
-    const doc = latest.current,
+    const doc = current(),
       view = cam.current,
       old = file.current;
     lock.current = 'write';
@@ -199,10 +187,11 @@ export function Editor({
       const info = await space.write(name, bytes, old?.revision);
       file.current = info;
       setEntry(info);
-      savedCamera.current = view;
-      setSaved(doc);
-      notice('Quadro salvo na biblioteca.');
-      return doc === latest.current && view === cam.current;
+      const next = markSaved(latest.current, doc);
+      update(next);
+      const upToDate = !hasUnsavedContent(next) && !hasPendingInput();
+      notice(upToDate ? 'Quadro salvo na biblioteca.' : 'Versão salva. Há alterações mais recentes por salvar.');
+      return upToDate;
     } catch (e) {
       notice(errorMessage(e));
       return false;
@@ -220,9 +209,8 @@ export function Editor({
     }
   }
   function requestLeave(where: Destination) {
-    const before = latest.current;
     flush();
-    if (guard.current || latest.current !== before) setExit(where);
+    if (hasUnsavedContent(latest.current)) setExit(where);
     else void leave(where);
   }
   async function openFile(source: File) {
@@ -240,8 +228,9 @@ export function Editor({
     }
   }
   useEffect(() => {
+    const needsGuard = () => lock.current === 'write' || hasUnsavedContent(latest.current) || hasPendingInput();
     function unload(e: BeforeUnloadEvent) {
-      if (guard.current || document.activeElement?.matches('.inline-text,.title-input')) {
+      if (needsGuard()) {
         e.preventDefault();
         e.returnValue = '';
       }
@@ -256,11 +245,7 @@ export function Editor({
           e.preventDefault();
           return;
         }
-        if (
-          guard.current ||
-          lock.current === 'write' ||
-          document.activeElement?.matches('.inline-text,.title-input')
-        ) {
+        if (needsGuard()) {
           e.preventDefault();
           setExit('close');
         }
@@ -275,7 +260,7 @@ export function Editor({
       off?.();
       window.removeEventListener('beforeunload', unload);
     };
-  }, [notice]);
+  }, [hasPendingInput, notice]);
   function presentation(on: boolean) {
     canvas.current?.finish();
     select(null);
@@ -338,9 +323,10 @@ export function Editor({
         const step = e.shiftKey ? 10 : 1;
         const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0,
           dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+        const b = current();
         change({
-          ...latest.current,
-          items: latest.current.items.map((i) =>
+          ...b,
+          items: b.items.map((i) =>
             i.id === item.id ? { ...item, x: item.x + dx, y: item.y + dy } : i,
           ),
         });
@@ -382,19 +368,22 @@ export function Editor({
     setBrush((b) => ({ ...b, width: size }));
     if (tool === 'select' && item?.kind === 'ink') {
       const edited = { ...item, width: size * (item.marker ? 4 : 1) };
+      const b = current();
       change({
-        ...latest.current,
-        items: latest.current.items.map((i) => (i.id === edited.id ? edited : i)),
+        ...b,
+        items: b.items.map((i) => (i.id === edited.id ? edited : i)),
       });
     }
   }
   function textSize(size: number) {
     setBrush((b) => ({ ...b, size }));
-    if (tool === 'select' && item?.kind === 'text')
+    if (tool === 'select' && item?.kind === 'text') {
+      const b = current();
       change({
-        ...latest.current,
-        items: latest.current.items.map((i) => (i.id === item.id ? { ...item, size } : i)),
+        ...b,
+        items: b.items.map((i) => (i.id === item.id ? { ...item, size } : i)),
       });
+    }
   }
   return (
     <main className={'editor' + (present ? ' presenting' : '')}>
@@ -420,17 +409,21 @@ export function Editor({
                 onBlur={applyTitle}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') e.currentTarget.blur();
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.currentTarget.value = current().title;
+                    e.currentTarget.blur();
+                  }
                 }}
               />
               <small>
                 <i className={'status-dot ' + (dirty ? 'unsaved' : '')} />
                 {busy
                   ? (busy === 'read' ? 'Abrindo…' : 'Gravando…')
-                  : !entry
-                    ? 'Quadro novo'
-                    : dirty
-                      ? 'Alterações por salvar'
-                      : 'Salvo na pasta'}
+                  : dirty
+                    ? 'Alterações por salvar'
+                    : entry ? 'Salvo na pasta' : 'Quadro novo'}
               </small>
             </div>
           </div>
@@ -439,7 +432,7 @@ export function Editor({
               <IconButton
                 label="Desfazer"
                 title="Desfazer (Ctrl+Z)"
-                disabled={!undoStack.current.length}
+                disabled={!timeline.past.length && !pending}
                 onClick={() => history()}
               >
                 <Undo2 />
@@ -447,7 +440,7 @@ export function Editor({
               <IconButton
                 label="Refazer"
                 title="Refazer (Ctrl+Shift+Z)"
-                disabled={!redoStack.current.length}
+                disabled={!timeline.future.length}
                 onClick={() => history(true)}
               >
                 <Redo2 />
@@ -488,6 +481,7 @@ export function Editor({
           board={board}
           current={current}
           change={change}
+          onPendingChange={setCanvasPending}
           camera={camera}
           onCamera={onCamera}
           tool={tool}
@@ -643,7 +637,7 @@ export function Editor({
               <IconButton
                 label="Ativar ou desativar grade"
                 active={board.grid}
-                onClick={() => change({ ...latest.current, grid: !latest.current.grid })}
+                onClick={() => change({ ...current(), grid: !current().grid })}
               >
                 <Grid2X2 />
               </IconButton>
@@ -704,6 +698,7 @@ export function Editor({
               ['Colar uma imagem', 'Ctrl+V'],
               ['Salvar / exportar', 'Ctrl+S / Ctrl+Shift+S'],
               ['Concluir um texto', 'Ctrl+Enter'],
+              ['Cancelar a edição em andamento', 'Esc'],
               ['Excluir seleção', 'Delete'],
             ].map(([n, k]) => (
               <div key={n}>
