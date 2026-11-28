@@ -1,7 +1,7 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import type { UnzipFileFilter, Zippable } from 'fflate';
-import { defaultGrid, initialCamera, usedImageIds } from './model.ts';
-import type { Asset, Board, BoardDocument, Camera, Item } from './model.ts';
+import { defaultGrid, initialCamera, MAX_MIND_MAP_LABEL, MAX_MIND_MAP_TOPICS, mindMapChildren, usedImageIds } from './model.ts';
+import type { Asset, Board, BoardDocument, Camera, Item, MindMapTopic } from './model.ts';
 
 export const EXT = '.wbs';
 export const MAX_ARCHIVE = 128 * 1024 * 1024;
@@ -10,7 +10,6 @@ const MAX_MANIFEST = 24 * 1024 * 1024;
 const MAX_ASSETS = 96 * 1024 * 1024;
 const MAX_ITEMS = 100000;
 const FORMAT = 'WhiteboardStruct';
-const WRITE_VERSION = 1;
 export const HEADER_SIZE = 65536;
 export const imageTypes: Record<string, string> = {
   'image/png': 'png',
@@ -33,10 +32,33 @@ const id = (v: unknown): v is string =>
 const string = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max;
 const color = (v: unknown) => typeof v === 'string' && /^#[a-f\d]{6}$/i.test(v);
 const positive = (v: unknown, max: number) => number(v) && v > 0 && v <= max;
+function isTopic(v: unknown): v is MindMapTopic {
+  return object(v) && id(v.id) && (v.parentId === null || id(v.parentId)) &&
+    string(v.label, MAX_MIND_MAP_LABEL) && !!v.label.trim();
+}
+function validMindMap(v: Record<string, unknown>): boolean {
+  if (!id(v.rootId) || !Array.isArray(v.topics) || v.topics.length > MAX_MIND_MAP_TOPICS || !v.topics.every(isTopic))
+    return false;
+  const root = v.topics.find((topic) => topic.id === v.rootId);
+  if (!root || root.parentId !== null || new Set(v.topics.map((topic) => topic.id)).size !== v.topics.length)
+    return false;
+  const children = mindMapChildren({ topics: v.topics });
+  const stack = [root];
+  // With one parent per ID and a root without a parent, cycles and orphans are unreachable.
+  let reachable = 0;
+  while (stack.length) {
+    const topic = stack.pop()!;
+    reachable++;
+    const branches = children.get(topic.id);
+    if (branches) stack.push(...branches);
+  }
+  return reachable === v.topics.length;
+}
 function isItem(v: unknown): v is Item {
   if (!object(v) || !id(v.id)) return false;
   if (v.kind === 'edge') return id(v.from) && id(v.to) && v.from !== v.to && color(v.color);
   if (!point(v)) return false;
+  if (v.kind === 'mind-map') return validMindMap(v);
   if (v.kind === 'ink')
     return (
       color(v.color) &&
@@ -131,10 +153,12 @@ export function checkImageCapacity(board: Board, additionalBytes = 0) {
 }
 function writeManifest(board: Board, camera: Camera, assets: Record<string, string>) {
   const { id, title, created, grid, items } = board;
+  const maps = items.filter((item) => item.kind === 'mind-map');
+  if (!maps.every(isItem)) throw broken();
   const bytes = strToU8(
     JSON.stringify({
       format: FORMAT,
-      version: WRITE_VERSION,
+      version: maps.length ? 2 : 1,
       board: { id, title, created, grid, items, assets },
       camera,
     }),
@@ -198,11 +222,11 @@ function readManifest(raw: Uint8Array) {
   if (!object(manifest) || manifest.format !== FORMAT) throw broken();
   const version = manifest.version;
   if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1) throw broken();
-  if (version === 1) return normalizeV1(manifest);
+  if (version === 1 || version === 2) return normalizeManifest(manifest, version);
   throw new Error(`O formato .wbs v${version} precisa de uma versão mais recente do WhiteboardStruct.`);
 }
 
-function normalizeV1(manifest: Record<string, unknown>) {
+function normalizeManifest(manifest: Record<string, unknown>, version: 1 | 2) {
   const b = manifest.board;
   if (!object(b)) throw broken();
   const grid = b.grid === undefined ? defaultGrid : b.grid;
@@ -222,6 +246,7 @@ function normalizeV1(manifest: Record<string, unknown>) {
   )
     throw broken();
   const items = b.items;
+  if (version === 1 && items.some((i) => i.kind === 'mind-map')) throw broken();
   if (new Set(items.map((i) => i.id)).size !== items.length) throw broken();
   const shapes = new Set(items.filter((i) => i.kind === 'shape').map((i) => i.id));
   if (items.some((i) => i.kind === 'edge' && (!shapes.has(i.from) || !shapes.has(i.to)))) throw broken();

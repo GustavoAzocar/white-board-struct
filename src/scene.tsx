@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Asset, Board, Figure, Item, Point } from './model';
-import { contentBounds, edges, labelLines, pathData } from './model';
+import type { Asset, Board, Figure, Item, MindMap, Point } from './model';
+import { contentBounds, edges, labelLines, layoutMindMap, pathData, textWidth } from './model';
 import { imageTypes, MAX_IMAGE, validImage } from './archive';
 
 function useImages(assets: Board['assets']) {
@@ -35,6 +35,80 @@ function figureFill(color: string) {
 }
 export const shapeText = (i: Figure) =>
   labelLines(i.label, i.w * (i.shape === 'decision' ? 0.65 : 0.85), 18);
+const mapInk = '#394ad0';
+const mapLink = '#6875bc';
+const topicFontSize = 16;
+const topicLineHeight = 18;
+function topicLines(label: string, width: number) {
+  const available = width - 24;
+  const lines = labelLines(label, available, topicFontSize).flatMap((line) => {
+    if (textWidth(line, topicFontSize) <= available) return [line];
+    const parts: string[] = [];
+    let part = '';
+    for (const character of line) {
+      if (part && textWidth(part + character, topicFontSize) > available) {
+        parts.push(part);
+        part = '';
+      }
+      part += character;
+    }
+    return [...parts, part];
+  });
+  if (lines.length <= 3) return lines;
+  const last = Array.from(lines[2]);
+  while (textWidth(last.join('') + '…', topicFontSize) > available) last.pop();
+  return [lines[0], lines[1], last.join('') + '…'];
+}
+const topicBaseline = (height: number, lines: number, n: number) =>
+  height / 2 + (n - (lines - 1) / 2) * topicLineHeight + 5;
+
+function MindMapGlyph({ map, activeTopic }: { map: MindMap; activeTopic?: string }) {
+  const { nodes, links } = layoutMindMap(map);
+  return (
+    <g data-item={map.id} data-kind="mind-map" transform={`translate(${map.x} ${map.y})`}>
+      {links.map(({ id, path }) => (
+        <g key={id} fill="none">
+          <path d={path} stroke="transparent" strokeWidth="14" />
+          <path d={path} stroke={mapLink} strokeWidth="2.5" />
+        </g>
+      ))}
+      {nodes.map(({ topic, x, y, w, h }) => {
+        const root = topic.id === map.rootId, active = topic.id === activeTopic;
+        const lines = topicLines(topic.label, w);
+        return (
+          <g
+            key={topic.id}
+            data-topic={topic.id}
+            data-topic-active={active || undefined}
+            transform={`translate(${x} ${y})`}
+            role="img"
+            aria-label={topic.label}
+          >
+            <title>{topic.label}</title>
+            <rect
+              width={w} height={h} rx={12}
+              fill={root ? mapInk : '#eef0ff'}
+              stroke={active ? '#26334b' : mapInk}
+              strokeWidth={active ? 3 : 1.5}
+            />
+            <text
+              fill={root ? '#fff' : '#26334b'}
+              textAnchor="middle"
+              fontSize={topicFontSize}
+              fontWeight="600"
+              pointerEvents="none"
+              aria-hidden="true"
+            >
+              {lines.map((line, n) => (
+                <tspan key={n} x={w / 2} y={topicBaseline(h, lines.length, n)}>{line}</tspan>
+              ))}
+            </text>
+          </g>
+        );
+      })}
+    </g>
+  );
+}
 function arrow(a: Point, b: Point) {
   const theta = Math.atan2(b.y - a.y, b.x - a.x),
     size = Math.min(12, Math.hypot(b.x - a.x, b.y - a.y) / 2);
@@ -43,7 +117,10 @@ function arrow(a: Point, b: Point) {
     right: { x: b.x - size * Math.cos(theta + 0.44), y: b.y - size * Math.sin(theta + 0.44) },
   };
 }
-const Glyph = memo(function Glyph({ i, line, url }: { i: Item; line?: [Point, Point]; url?: string }) {
+const Glyph = memo(function Glyph({ i, line, url, activeTopic }: {
+  i: Item; line?: [Point, Point]; url?: string; activeTopic?: string;
+}) {
+  if (i.kind === 'mind-map') return <MindMapGlyph map={i} activeTopic={activeTopic} />;
   if (i.kind === 'edge') {
     if (!line) return null;
     const [a, b] = line,
@@ -127,7 +204,10 @@ const Glyph = memo(function Glyph({ i, line, url }: { i: Item; line?: [Point, Po
     </g>
   );
 });
-export function Scene({ board }: { board: Board }) {
+export function Scene({ board, focusedTopic }: {
+  board: Board;
+  focusedTopic?: { mapId: string; topicId: string };
+}) {
   const urls = useImages(board.assets),
     lines = edges(board);
   return (
@@ -140,7 +220,12 @@ export function Scene({ board }: { board: Board }) {
       {board.items
         .filter((i) => i.kind !== 'edge')
         .map((i) => (
-          <Glyph key={i.id} i={i} url={i.kind === 'image' ? urls[i.asset] : undefined} />
+          <Glyph
+            key={i.id}
+            i={i}
+            url={i.kind === 'image' ? urls[i.asset] : undefined}
+            activeTopic={focusedTopic?.mapId === i.id ? focusedTopic.topicId : undefined}
+          />
         ))}
     </>
   );
@@ -165,6 +250,27 @@ export async function imageAsset(file: File) {
     image = await loadImage(asset);
   if (!image.naturalWidth || !image.naturalHeight) throw new Error('Não foi possível ler essa imagem.');
   return { asset, w: image.naturalWidth, h: image.naturalHeight };
+}
+function drawMindMap(ctx: CanvasRenderingContext2D, map: MindMap) {
+  const { nodes, links } = layoutMindMap(map);
+  ctx.strokeStyle = mapLink;
+  ctx.lineWidth = 2.5;
+  for (const { path } of links) ctx.stroke(new Path2D(path));
+  for (const { topic, x, y, w, h } of nodes) {
+    const root = topic.id === map.rootId;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 12);
+    ctx.fillStyle = root ? mapInk : '#eef0ff';
+    ctx.fill();
+    ctx.strokeStyle = mapInk;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = root ? '#fff' : '#26334b';
+    ctx.font = `600 ${topicFontSize}px Barlow, sans-serif`;
+    ctx.textAlign = 'center';
+    const lines = topicLines(topic.label, w);
+    lines.forEach((line, n) => ctx.fillText(line, x + w / 2, y + topicBaseline(h, lines.length, n)));
+  }
 }
 export async function thumbnail(board: Board): Promise<string | undefined> {
   const b = contentBounds(board.items);
@@ -237,6 +343,7 @@ export async function thumbnail(board: Board): Promise<string | undefined> {
       lines.forEach((l, n) => ctx.fillText(l, i.w / 2, i.h / 2 + (n - (lines.length - 1) / 2) * 22 + 6));
     }
     if (i.kind === 'image') ctx.drawImage(await loadImage(board.assets[i.asset]), 0, 0, i.w, i.h);
+    if (i.kind === 'mind-map') drawMindMap(ctx, i);
     ctx.restore();
   }
   return canvas.toDataURL('image/webp', 0.63);

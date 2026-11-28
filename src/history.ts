@@ -18,6 +18,13 @@ export function createHistory(board: Board, saved: Board | null = board): BoardH
 function sameItem(a: Item, b: Item): boolean {
   if (a === b) return true;
   if (a.id !== b.id || a.kind !== b.kind) return false;
+  if (a.kind === 'mind-map' && b.kind === 'mind-map') {
+    return a.x === b.x && a.y === b.y && a.rootId === b.rootId &&
+      (a.topics === b.topics || (a.topics.length === b.topics.length && a.topics.every((topic, n) => {
+        const other = b.topics[n];
+        return topic.id === other.id && topic.parentId === other.parentId && topic.label === other.label;
+      })));
+  }
   const other: Record<string, unknown> = b;
   const fields = Object.entries(a);
   return fields.length === Object.keys(other).length &&

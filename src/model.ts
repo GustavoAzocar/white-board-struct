@@ -21,7 +21,14 @@ export type Figure = Bounds & {
 };
 export type Picture = Bounds & { id: string; kind: 'image'; asset: string; alt: string };
 export type Edge = { id: string; kind: 'edge'; from: string; to: string; color: string };
-export type Item = Ink | Caption | Figure | Picture | Edge;
+export type MindMapTopic = { id: string; parentId: string | null; label: string };
+export type MindMap = Point & {
+  id: string;
+  kind: 'mind-map';
+  rootId: string;
+  topics: MindMapTopic[];
+};
+export type Item = Ink | Caption | Figure | Picture | Edge | MindMap;
 export type Asset = { mime: string; bytes: Uint8Array<ArrayBuffer> };
 export type Board = {
   title: string;
@@ -45,6 +52,86 @@ export const colors = [
   ['Violeta', '#815bc0'],
 ] as const;
 export const uid = () => crypto.randomUUID();
+export const MAX_MIND_MAP_TOPICS = 500;
+export const MAX_MIND_MAP_LABEL = 72;
+
+export function createMindMap(at: Point, label: string): MindMap {
+  const rootId = uid();
+  return { ...at, kind: 'mind-map', id: uid(), rootId, topics: [{ id: rootId, parentId: null, label }] };
+}
+export function mindMapChildren({ topics }: Pick<MindMap, 'topics'>): Map<string, MindMapTopic[]> {
+  const byParent = new Map<string, MindMapTopic[]>();
+  for (const topic of topics) {
+    if (topic.parentId === null) continue;
+    const siblings = byParent.get(topic.parentId);
+    if (siblings) siblings.push(topic);
+    else byParent.set(topic.parentId, [topic]);
+  }
+  return byParent;
+}
+export function appendMindMapTopic(map: MindMap, topic: MindMapTopic): MindMap {
+  if (
+    !topic.label.trim() || topic.label.length > MAX_MIND_MAP_LABEL ||
+    map.topics.length >= MAX_MIND_MAP_TOPICS ||
+    !map.topics.some((existing) => existing.id === topic.parentId) ||
+    map.topics.some((existing) => existing.id === topic.id)
+  ) return map;
+  return { ...map, topics: [...map.topics, topic] };
+}
+export function renameMindMapTopic(map: MindMap, id: string, label: string): MindMap {
+  const topic = map.topics.find((topic) => topic.id === id);
+  if (!topic || topic.label === label || !label.trim() || label.length > MAX_MIND_MAP_LABEL) return map;
+  return { ...map, topics: map.topics.map((topic) => topic.id === id ? { ...topic, label } : topic) };
+}
+
+const topicSize = { w: 192, h: 66 };
+const columnSpacing = topicSize.w + 70;
+const rowSpacing = topicSize.h + 23;
+export type MindMapNode = Bounds & { topic: MindMapTopic };
+export function layoutMindMap(map: MindMap) {
+  const children = mindMapChildren(map);
+  const root = map.topics.find((topic) => topic.id === map.rootId)!;
+  const ordered: { topic: MindMapTopic; depth: number }[] = [];
+  const stack = [{ topic: root, depth: 0 }];
+  const centers = new Map<string, number>();
+  let leaves = 0, maxDepth = 0;
+  while (stack.length) {
+    const entry = stack.pop()!;
+    ordered.push(entry);
+    maxDepth = Math.max(maxDepth, entry.depth);
+    const branches = children.get(entry.topic.id);
+    if (!branches) centers.set(entry.topic.id, leaves++ * rowSpacing);
+    else for (let n = branches.length - 1; n >= 0; n--)
+      stack.push({ topic: branches[n], depth: entry.depth + 1 });
+  }
+  // Assign each parent the midpoint of its first and last child after placing the leaves.
+  for (let n = ordered.length - 1; n >= 0; n--) {
+    const { topic } = ordered[n];
+    const branches = children.get(topic.id);
+    if (branches) centers.set(topic.id, (centers.get(branches[0].id)! + centers.get(branches.at(-1)!.id)!) / 2);
+  }
+  const rootY = centers.get(root.id)!;
+  const nodes: MindMapNode[] = ordered.map(({ topic, depth }) => ({
+    topic,
+    x: depth * columnSpacing - topicSize.w / 2,
+    y: centers.get(topic.id)! - rootY - topicSize.h / 2,
+    ...topicSize,
+  }));
+  const byId = new Map(nodes.map((node) => [node.topic.id, node]));
+  const links = nodes.flatMap((node) => {
+    if (node.topic.parentId === null) return [];
+    const parent = byId.get(node.topic.parentId)!;
+    const x = parent.x + parent.w, y = parent.y + parent.h / 2;
+    const mid = (x + node.x) / 2, endY = node.y + node.h / 2;
+    return [{ id: node.topic.id, path: `M${x} ${y}C${mid} ${y} ${mid} ${endY} ${node.x} ${endY}` }];
+  });
+  const box = {
+    x: -topicSize.w / 2, y: -rootY - topicSize.h / 2,
+    w: maxDepth * columnSpacing + topicSize.w, h: (leaves - 1) * rowSpacing + topicSize.h,
+  };
+  return { nodes, links, box };
+}
+
 export function blank(title = 'Quadro sem título'): Board {
   return { id: uid(), title, created: new Date().toISOString(), grid: defaultGrid, items: [], assets: {} };
 }
@@ -157,6 +244,10 @@ export function bounds(item: Item, lines?: Map<string, [Point, Point]>): Bounds 
     const rows = item.text.split('\n');
     const width = rows.reduce((m, l) => Math.max(m, textWidth(l, item.size)), 12);
     return { x: item.x, y: item.y, w: width, h: rows.length * item.size * 1.25 };
+  }
+  if (item.kind === 'mind-map') {
+    const { box } = layoutMindMap(item);
+    return { ...box, x: item.x + box.x, y: item.y + box.y };
   }
   return { x: item.x, y: item.y, w: item.w, h: item.h };
 }

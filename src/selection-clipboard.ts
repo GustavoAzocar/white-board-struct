@@ -54,6 +54,15 @@ export function pasteSelection(board: Board, fragment: Fragment, destination?: P
       return { ...item, id, from: itemIds.get(item.from)!, to: itemIds.get(item.to)! };
     const position = { id, x: item.x + dx, y: item.y + dy };
     if (item.kind === 'image') return { ...item, ...position, asset: assetIds.get(item.asset)! };
+    if (item.kind === 'mind-map') {
+      const topicIds = new Map(item.topics.map((topic) => [topic.id, uid()]));
+      const topics = item.topics.map((topic) => ({
+        ...topic,
+        id: topicIds.get(topic.id)!,
+        parentId: topic.parentId === null ? null : topicIds.get(topic.parentId)!,
+      }));
+      return { ...item, ...position, rootId: topicIds.get(item.rootId)!, topics };
+    }
     return { ...structuredClone(item), ...position };
   });
   const next = { ...board, items: [...board.items, ...inserted], assets };
