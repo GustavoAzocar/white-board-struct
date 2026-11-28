@@ -34,7 +34,7 @@ export class DraftWriter {
   private generation = 0;
   private active = true;
   private inFlight = 0;
-  private readonly workspace: string;
+  private workspace: string;
   private readonly store: DraftStore;
   private readonly snapshot: () => DraftSnapshot | null;
   private readonly report: (status: DraftStatus) => void;
@@ -48,6 +48,8 @@ export class DraftWriter {
     this.snapshot = snapshot;
     this.report = report;
   }
+
+  setWorkspace(id: string) { this.workspace = id; }
 
   schedule = () => {
     if (!this.active) return;

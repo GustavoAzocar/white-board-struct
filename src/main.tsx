@@ -5,6 +5,7 @@ import '@fontsource/barlow/latin-400.css';
 import '@fontsource/barlow/latin-500.css';
 import '@fontsource/barlow/latin-600.css';
 import '@fontsource/barlow/latin-700.css';
+import { uid } from './model';
 import { Editor } from './Editor';
 import { Setup, Library } from './Library';
 import type { OpenBoard, Workspace } from './storage';
@@ -13,7 +14,8 @@ import './style.css';
 function App() {
   const [space, setSpace] = useState<Workspace>(),
     [setup, setSetup] = useState(true),
-    [board, setBoard] = useState<OpenBoard>();
+    [session, setSession] = useState<{ key: string; board: OpenBoard }>();
+  const open = (board: OpenBoard) => setSession({ key: uid(), board });
   const [message, setMessage] = useState<{ text: string; id: number } | null>(null);
   const notice = useCallback((text: string) => setMessage({ text, id: performance.now() }), []);
   useEffect(() => {
@@ -23,13 +25,14 @@ function App() {
   }, [message]);
   return (
     <>
-      {board && space ? (
+      {session && space ? (
         <Editor
-          key={board.libraryId ?? board.board.id}
-          initial={board}
+          key={session.key}
+          initial={session.board}
           space={space}
-          onOpen={setBoard}
-          onBack={() => setBoard(undefined)}
+          onOpen={open}
+          onWorkspace={setSpace}
+          onBack={() => setSession(undefined)}
           notice={notice}
         />
       ) : setup || !space ? (
@@ -42,7 +45,7 @@ function App() {
           notice={notice}
         />
       ) : (
-        <Library space={space} onSwitch={() => setSetup(true)} onBoard={setBoard} notice={notice} />
+        <Library space={space} onSwitch={() => setSetup(true)} onBoard={open} notice={notice} />
       )}
       {message && (
         <div className="toast" role="status">

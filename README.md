@@ -40,7 +40,9 @@ Cada imagem pode ocupar até 24 MiB, com até 96 MiB de imagens por quadro.
 
 A extensão **.wbs** identifica um pacote ZIP versionado. O arquivo `board.json` guarda todos os objetos em coordenadas do quadro, o enquadramento, a grade e os vínculos do fluxograma. As imagens originais em PNG, JPEG, WebP ou GIF ficam em `assets/`. O registro compacto `card.json` permite listar título, quantidade de objetos e miniatura sem descompactar todas as imagens.
 
-O pacote inclui os elementos fora da região visível e preserva o zoom escolhido no momento da gravação. No desktop, a gravação usa um arquivo temporário na mesma pasta. Se o arquivo tiver sido alterado externamente desde a abertura, o editor oferece a exportação da versão em uso.
+O pacote inclui os elementos fora da região visível e preserva o zoom escolhido no momento da gravação. No desktop, a gravação usa um arquivo temporário na mesma pasta. Se outra janela salvar primeiro, escolha **Reabrir versão do disco** para abrir a versão mais recente e guardar suas edições em **Rascunhos de recuperação**, ou **Salvar cópia** para manter as duas versões na biblioteca. O nome da cópia recebe um sufixo numérico se já existir. Os salvamentos seguintes usam o arquivo escolhido.
+
+Se o arquivo for movido ou removido, salve o quadro com outro nome. Se a pasta perder a permissão de acesso ou o pendrive for desconectado, reconecte-o e tente salvar novamente, selecione outra pasta ou exporte o quadro. Você pode cancelar a escolha e continuar editando. Ao escolher outra pasta, a biblioteca muda depois que a cópia for gravada.
 
 Também é possível usar **Abrir arquivo** com uma aula em andamento. O editor valida o arquivo escolhido antes de oferecer a troca. Se a aula atual tiver alterações, você pode continuar editando, salvá-la ou descartá-la. Cada importação pode ser salva como uma cópia independente na biblioteca, com os mesmos IDs internos do documento de origem.
 
