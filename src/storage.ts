@@ -39,6 +39,7 @@ type Directory = {
   isSameEntry(other: Directory): Promise<boolean>;
 };
 type DesktopWindow = {
+  listen(event: string, handler: () => void): Promise<() => void>;
   onCloseRequested(handler: (event: { preventDefault(): void }) => void): Promise<() => void>;
   destroy(): Promise<void>;
 };
@@ -339,6 +340,18 @@ export async function workspaceOptions(): Promise<{ default: string; recent?: st
   if (native()) return call('workspace_options');
   return { default: browserLabel, recent: (await recent())?.label };
 }
+function unpackFrame<T>(raw: ArrayBuffer) {
+  const len = new DataView(raw).getUint32(0, true);
+  const meta: T = JSON.parse(new TextDecoder().decode(new Uint8Array(raw, 4, len)));
+  return { meta, bytes: new Uint8Array(raw, 4 + len) };
+}
+
+export async function readDesktopOpen(space: Workspace, id: number): Promise<OpenBoard> {
+  const raw = await call<ArrayBuffer>('read_open_request', { id, workspace: space.id });
+  const { meta, bytes } = unpackFrame<{ name: string; member: boolean }>(raw);
+  return meta.member ? space.load(meta.name) : importBytes(meta.name, bytes);
+}
+
 export async function openWorkspace(mode: Mode, deferRemember = false): Promise<Workspace | undefined> {
   if (native()) {
     const folder = await call<{ label: string; id: string } | null>('open_workspace', { mode, deferRemember });
@@ -353,9 +366,8 @@ export async function openWorkspace(mode: Mode, deferRemember = false): Promise<
           new Uint8Array(await fileCall<ArrayBuffer>('read_board', { name, prefix, workspace: folder.id })),
         async load(name) {
           const raw = await fileCall<ArrayBuffer>('load_board', { name, workspace: folder.id });
-          const len = new DataView(raw).getUint32(0, true);
-          const entry: Entry = JSON.parse(new TextDecoder().decode(new Uint8Array(raw, 4, len)));
-          return { ...unpack(new Uint8Array(raw, 4 + len)), entry };
+          const { meta: entry, bytes } = unpackFrame<Entry>(raw);
+          return { ...unpack(bytes), entry };
         },
         write: (name, bytes, rev) =>
           fileCall<Entry>('write_board', bytes, {
@@ -406,9 +418,12 @@ export async function listCards(space: Workspace): Promise<LibraryEntry[]> {
   }
   return cards;
 }
+function importBytes(name: string, bytes: Uint8Array<ArrayBuffer>): OpenBoard {
+  return { ...unpack(bytes), imported: true, origin: name, libraryId: uid() };
+}
+
 export async function importPackage(file: File): Promise<OpenBoard> {
-  const document = unpack(await blobBytes(file));
-  return { ...document, imported: true, origin: file.name, libraryId: uid() };
+  return importBytes(file.name, await blobBytes(file));
 }
 
 export async function restoreDraft(space: Workspace, meta: DraftMeta): Promise<OpenBoard> {

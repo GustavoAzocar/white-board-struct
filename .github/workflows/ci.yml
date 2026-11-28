@@ -50,10 +50,23 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf libfuse2
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf libfuse2 xvfb dbus-x11 at-spi2-core python3-pyatspi desktop-file-utils shared-mime-info xdg-utils
       - run: npm ci
       - run: npm run desktop:build -- --bundles ${{ matrix.target }} -- --locked
       - run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml
+      - name: Abrir aulas pelo gerenciador de arquivos no Linux
+        if: runner.os == 'Linux'
+        env:
+          GDK_BACKEND: x11
+          GTK_MODULES: gail:atk-bridge
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+        run: dbus-run-session -- xvfb-run -a /usr/bin/python3 tests/desktop_package.py
+      - name: Abrir aulas pelo Explorador do Windows
+        if: runner.os == 'Windows'
+        run: |
+          python -m pip install pywinauto==0.6.9
+          python tests/desktop_package.py
       - uses: actions/upload-artifact@v4
         with:
           name: WhiteboardStruct-${{ matrix.target }}

@@ -30,6 +30,7 @@ import {
   PenLine,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { useDesktopOpen } from './useDesktopOpen';
 import { BoardCanvas } from './BoardCanvas';
 import type { Brush, CanvasActions } from './BoardCanvas';
 import { colors, removeItems } from './model';
@@ -318,7 +319,7 @@ export function Editor({
     else if (where === 'library') onBack();
     else {
       onOpen(where);
-      notice('Arquivo aberto. Salve para adicionar uma cópia à sua biblioteca.');
+      if (where.imported) notice('Arquivo aberto. Salve para adicionar uma cópia à sua biblioteca.');
     }
   }
   function requestLeave(where: Destination) {
@@ -326,6 +327,8 @@ export function Editor({
     if (hasUnsavedContent(latest.current)) setExit(where);
     else void leave(where);
   }
+  useDesktopOpen(space, !busy && !exit && !conflict && !help, requestLeave, notice);
+
   async function openFile(source: File) {
     if (lock.current) return;
     lock.current = 'read';
