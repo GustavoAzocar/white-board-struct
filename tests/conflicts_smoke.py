@@ -115,6 +115,7 @@ def check_folder_conflicts(browser, url):
         confirmed(p)
         rename(p, "Rascunho após o cancelamento")
         button(p, "Salvar").click()
+        expect(folder).to_be_visible()
         p.evaluate("window.revoked = window.cancelPick = false")
         button(folder, "Selecionar pasta novamente").click()
         saved(p)
