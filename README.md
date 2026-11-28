@@ -15,6 +15,12 @@ A roda do mouse aplica zoom sobre o cursor. A mão, a tecla Espaço com arraste 
 
 Cada traço, arraste, passagem da borracha ou edição de texto concluída ocupa um passo em **Desfazer**. **Esc** cancela a edição em andamento. Ao voltar ao conteúdo da última gravação, o indicador volta a **Salvo na pasta**. Você pode navegar e sair do quadro livremente. Para reabri-lo com o novo enquadramento, clique em **Salvar** depois de ajustar a vista.
 
+### Recuperar uma aula interrompida
+
+Após um segundo de pausa na edição, o editor guarda um rascunho local com o quadro inteiro, as imagens e o enquadramento. Isso inclui o texto ainda aberto para digitação. **Rascunho recuperável às…** confirma que a gravação terminou. Uma falha aparece no editor com a opção **Tentar novamente**.
+
+Se o aplicativo fechar inesperadamente, abra a mesma biblioteca. Em **Rascunhos de recuperação**, confira o título e o horário e escolha **Restaurar** para retomar a aula. O rascunho continua disponível até você salvar o quadro ou descartar a edição. **Salvar** grava o arquivo da biblioteca. **Exportar** gera uma cópia portátil.
+
 | Ação | Atalho |
 | --- | --- |
 | Selecionar / mover a vista | V / H |

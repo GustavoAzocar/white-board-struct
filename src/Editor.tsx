@@ -36,6 +36,8 @@ import { colors, removeItems } from './model';
 import type { Board, Camera, ShapeKind, Tool } from './model';
 import { createHistory, hasUnsavedContent, markSaved, record, step } from './history';
 import type { BoardHistory } from './history';
+import { DraftWriter } from './recovery';
+import type { DraftStatus } from './recovery';
 import { filename, pack } from './archive';
 import { exportPackage, importPackage } from './storage';
 import type { OpenBoard, Workspace } from './storage';
@@ -43,7 +45,7 @@ import { thumbnail } from './scene';
 import { IconButton, Mark, Modal, OpenFileButton, errorMessage } from './ui';
 
 type Destination = 'library' | 'close' | OpenBoard;
-type FileOperation = 'read' | 'write' | null;
+type FileOperation = 'read' | 'write' | 'leave' | null;
 const editedTitle = (value: string, original: string) =>
   value === original ? original : value.trim() || 'Quadro sem título';
 const tools: { id: Tool | 'image'; name: string; key: string; icon: LucideIcon }[] = [
@@ -86,7 +88,7 @@ export function Editor({
   notice: (s: string) => void;
 }) {
   const [timeline, setTimeline] = useState(() =>
-    createHistory(initial.board, initial.imported && !initial.entry ? null : initial.board),
+    createHistory(initial.board, initial.recovery || (initial.imported && !initial.entry) ? null : initial.board),
   );
   const latest = useRef(timeline);
   const board = timeline.present;
@@ -107,18 +109,46 @@ export function Editor({
     imageInput = useRef<HTMLInputElement>(null);
   const canvas = useRef<CanvasActions>(null);
   const [canvasPending, setCanvasPending] = useState(false);
+  const [draftStatus, setDraftStatus] = useState<DraftStatus>(
+    initial.recovery ? { kind: 'saved', time: initial.recovery.updatedAt } : { kind: 'idle' },
+  );
+  const [writer] = useState(() => new DraftWriter(space.id, space.drafts, initial.recovery, () => {
+    const history = latest.current;
+    let document = canvas.current?.snapshot() ?? history.present;
+    const name = editedTitle(input.current?.value ?? document.title, document.title);
+    if (document.title !== name) document = { ...document, title: name };
+    if (!hasUnsavedContent({ ...history, present: document })) return null;
+    return {
+      board: document, camera: cam.current, entry: file.current, libraryId: initial.libraryId,
+      origin: file.current?.name ?? initial.origin ?? 'Quadro novo',
+    };
+  }, setDraftStatus));
+  useEffect(() => {
+    if (initial.imported && !initial.recovery) writer.schedule();
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden' && writer.scheduled) void writer.flush();
+    };
+    document.addEventListener('visibilitychange', onHidden);
+    return () => {
+      document.removeEventListener('visibilitychange', onHidden);
+      writer.dispose();
+    };
+  }, [writer, initial]);
   const current = useCallback(() => latest.current.present, []);
   const update = useCallback((next: BoardHistory) => {
     if (next !== latest.current) {
+      const edited = next.present !== latest.current.present;
       latest.current = next;
       setTimeline(next);
+      if (edited) writer.schedule();
     }
-  }, []);
+  }, [writer]);
   const change = useCallback((next: Board) => update(record(latest.current, next)), [update]);
   const onCamera = useCallback((next: Camera) => {
     cam.current = next;
     setCameraState(next);
-  }, []);
+    if (writer.hasWork || hasUnsavedContent(latest.current)) writer.schedule();
+  }, [writer]);
   const item = board.items.find((i) => i.id === selected);
   const pending = canvasPending || editedTitle(title, board.title) !== board.title;
   const dirty = useMemo(() => hasUnsavedContent(timeline), [timeline]) || pending;
@@ -189,9 +219,10 @@ export function Editor({
       setEntry(info);
       const next = markSaved(latest.current, doc);
       update(next);
-      const upToDate = !hasUnsavedContent(next) && !hasPendingInput();
+      const recovered = await writer.flush();
+      const upToDate = !hasUnsavedContent(latest.current) && !hasPendingInput();
       notice(upToDate ? 'Quadro salvo na biblioteca.' : 'Versão salva. Há alterações mais recentes por salvar.');
-      return upToDate;
+      return upToDate && recovered;
     } catch (e) {
       notice(errorMessage(e));
       return false;
@@ -200,7 +231,18 @@ export function Editor({
       setBusy(null);
     }
   }
-  async function leave(where: Destination) {
+  async function leave(where: Destination, discard = false) {
+    if (lock.current) return;
+    lock.current = 'leave';
+    setBusy('leave');
+    const finished = await writer.flush(discard);
+    lock.current = null;
+    setBusy(null);
+    if (!finished) { setExit(null); return; }
+    if (!discard && (hasUnsavedContent(latest.current) || hasPendingInput())) {
+      setExit(where);
+      return;
+    }
     if (where === 'close') await window.__TAURI__?.window.getCurrentWindow().destroy();
     else if (where === 'library') onBack();
     else {
@@ -217,15 +259,16 @@ export function Editor({
     if (lock.current) return;
     lock.current = 'read';
     setBusy('read');
+    let next: OpenBoard | undefined;
     try {
-      const next = await importPackage(source);
-      requestLeave(next);
+      next = await importPackage(source);
     } catch (e) {
       notice(errorMessage(e));
     } finally {
       lock.current = null;
       setBusy(null);
     }
+    if (next) requestLeave(next);
   }
   useEffect(() => {
     const needsGuard = () => lock.current === 'write' || hasUnsavedContent(latest.current) || hasPendingInput();
@@ -241,13 +284,16 @@ export function Editor({
     window.__TAURI__?.window
       .getCurrentWindow()
       .onCloseRequested((e) => {
-        if (lock.current === 'read') {
+        if (lock.current === 'read' || lock.current === 'leave') {
           e.preventDefault();
           return;
         }
         if (needsGuard()) {
           e.preventDefault();
           setExit('close');
+        } else if (writer.hasWork) {
+          e.preventDefault();
+          void leave('close');
         }
       })
       .then((stop) => {
@@ -260,7 +306,7 @@ export function Editor({
       off?.();
       window.removeEventListener('beforeunload', unload);
     };
-  }, [hasPendingInput, notice]);
+  }, [hasPendingInput, notice, writer]);
   function presentation(on: boolean) {
     canvas.current?.finish();
     select(null);
@@ -405,7 +451,7 @@ export function Editor({
                 aria-label="Título do quadro"
                 maxLength={180}
                 value={title}
-                onChange={(e) => setTitle(e.target.value)}
+                onChange={(e) => { setTitle(e.target.value); writer.schedule(); }}
                 onBlur={applyTitle}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') e.currentTarget.blur();
@@ -414,13 +460,14 @@ export function Editor({
                     e.stopPropagation();
                     e.currentTarget.value = current().title;
                     e.currentTarget.blur();
+                    writer.schedule();
                   }
                 }}
               />
               <small>
                 <i className={'status-dot ' + (dirty ? 'unsaved' : '')} />
                 {busy
-                  ? (busy === 'read' ? 'Abrindo…' : 'Gravando…')
+                  ? (busy === 'read' ? 'Abrindo…' : busy === 'leave' ? 'Fechando…' : 'Gravando…')
                   : dirty
                     ? 'Alterações por salvar'
                     : entry ? 'Salvo na pasta' : 'Quadro novo'}
@@ -482,6 +529,7 @@ export function Editor({
           current={current}
           change={change}
           onPendingChange={setCanvasPending}
+          onEditActivity={writer.schedule}
           camera={camera}
           onCamera={onCamera}
           tool={tool}
@@ -626,6 +674,16 @@ export function Editor({
             </div>
           </>
         )}
+        {draftStatus.kind === 'error' ? (
+          <div className="draft-status draft-error" role="alert">
+            <span>Falha no rascunho de recuperação. {draftStatus.message}</span>
+            <button className="text-button" onClick={() => void writer.flush()}>Tentar novamente</button>
+          </div>
+        ) : !present && dirty && draftStatus.kind === 'saved' && (
+          <div className="draft-status" aria-live="polite">
+            Rascunho recuperável às {new Date(draftStatus.time).toLocaleTimeString('pt-BR')}
+          </div>
+        )}
         {present && (
           <button className="btn presentation-exit" onClick={() => presentation(false)}>
             <X size={16} /> Sair da apresentação
@@ -719,7 +777,7 @@ export function Editor({
             <button className="btn quiet" disabled={!!busy} onClick={() => setExit(null)}>
               Continuar editando
             </button>
-            <button className="btn outline" disabled={!!busy} onClick={() => void leave(exit)}>
+            <button className="btn outline" disabled={!!busy} onClick={() => void leave(exit, true)}>
               Descartar
             </button>
             <button

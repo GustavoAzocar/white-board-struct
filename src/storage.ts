@@ -2,12 +2,17 @@ import { cardFromPrefix, EXT, HEADER_SIZE, MAX_ARCHIVE, unpack } from './archive
 import type { Card } from './archive.ts';
 import { uid } from './model.ts';
 import type { BoardDocument } from './model.ts';
+import type { DraftMeta, DraftStore } from './recovery.ts';
 
 export type Entry = { name: string; modified: number; size: number; revision: string };
-export type OpenBoard = BoardDocument & { entry?: Entry; imported?: boolean; libraryId?: string };
+export type OpenBoard = BoardDocument & {
+  entry?: Entry; imported?: boolean; libraryId?: string; recovery?: DraftMeta; origin?: string;
+};
 export type LibraryEntry = Entry & { card?: Card };
 export type Workspace = {
+  id: string;
   label: string;
+  drafts: DraftStore;
   entries(): Promise<Entry[]>;
   read(name: string, prefix?: boolean): Promise<Uint8Array<ArrayBuffer>>;
   write(name: string, bytes: Uint8Array<ArrayBuffer>, revision?: string): Promise<Entry>;
@@ -26,6 +31,7 @@ type Directory = {
   values(): AsyncIterable<{ kind: string; name: string }>;
   getFileHandle(name: string, options?: { create: boolean }): Promise<FileRef>;
   requestPermission(arg: { mode: 'readwrite' }): Promise<string>;
+  isSameEntry(other: Directory): Promise<boolean>;
 };
 type DesktopWindow = {
   onCloseRequested(handler: (event: { preventDefault(): void }) => void): Promise<() => void>;
@@ -56,14 +62,26 @@ const changed = () =>
 let database: Promise<IDBDatabase> | undefined;
 function db() {
   return (database ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const req = indexedDB.open('whiteboardstruct-library', 1);
+    const req = indexedDB.open('whiteboardstruct-library', 2);
     req.onupgradeneeded = () => {
-      req.result.createObjectStore('files', { keyPath: 'name' });
-      req.result.createObjectStore('settings');
+      const db = req.result;
+      if (!db.objectStoreNames.contains('files')) db.createObjectStore('files', { keyPath: 'name' });
+      if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings');
+      db.createObjectStore('drafts', { keyPath: 'id' }).createIndex('workspace', 'workspace');
     };
-    req.onsuccess = () => resolve(req.result);
+    let blocked = false;
+    req.onblocked = () => {
+      blocked = true;
+      reject(new Error('Feche as outras abas do WhiteboardStruct e tente novamente.'));
+    };
+    req.onsuccess = () => {
+      const connection = req.result;
+      if (blocked) { connection.close(); return; }
+      connection.onversionchange = () => { connection.close(); database = undefined; };
+      resolve(connection);
+    };
     req.onerror = () => reject(req.error);
-  }));
+  }).catch((error) => { database = undefined; throw error; }));
 }
 async function transaction<T>(
   store: string,
@@ -75,7 +93,7 @@ async function transaction<T>(
     const tx = database.transaction(store, mode);
     let result: T;
     tx.oncomplete = () => resolve(result);
-    tx.onabort = () => reject(tx.error || changed());
+    tx.onabort = () => reject(tx.error || (store === 'files' ? changed() : new Error('A gravação local foi interrompida.')));
     tx.onerror = () => reject(tx.error || new Error('Falha no armazenamento do navegador.'));
     action(tx.objectStore(store), (v) => {
       result = v;
@@ -95,8 +113,56 @@ const blobBytes = async (blob: Blob, prefix = false) => {
   if (!prefix && blob.size > MAX_ARCHIVE) throw new Error('O arquivo excede 128 MiB.');
   return new Uint8Array(await (prefix ? blob.slice(0, HEADER_SIZE) : blob).arrayBuffer());
 };
+type DraftRow = DraftMeta & { data: Blob };
+const staleDraft = () => new Error('O rascunho mudou em outra janela. Atualize a lista.');
+const browserDrafts: DraftStore = {
+  list: (workspace) => transaction('drafts', 'readonly', (s, done) => {
+    const req = s.index('workspace').getAll(workspace);
+    req.onsuccess = () => done((req.result as DraftRow[]).map(({ data: _, ...meta }) => meta));
+  }),
+  async read(meta) {
+    const row = await transaction<DraftRow | undefined>('drafts', 'readonly', (s, done) => {
+      const req = s.get(meta.id);
+      req.onsuccess = () => done(req.result);
+    });
+    if (!row || row.version !== meta.version || row.workspace !== meta.workspace) throw staleDraft();
+    return blobBytes(row.data);
+  },
+  write: (meta, bytes, expected) => transaction('drafts', 'readwrite', (s, done) => {
+    const req = s.get(meta.id);
+    req.onsuccess = () => {
+      if (req.result?.version !== expected) return done(false);
+      s.put({ ...meta, data: new Blob([bytes]) });
+      done(true);
+    };
+  }),
+  remove: (meta) => transaction('drafts', 'readwrite', (s, done) => {
+    const req = s.get(meta.id);
+    req.onsuccess = () => {
+      if (!req.result) return done(true);
+      if (req.result.version !== meta.version) return done(false);
+      s.delete(meta.id);
+      done(true);
+    };
+  }),
+};
+const nativeDrafts: DraftStore = {
+  list: (workspace) => call('list_drafts', { workspace }),
+  read: async ({ id, version }) => new Uint8Array(await call<ArrayBuffer>('read_draft', { id, version })),
+  write(meta, bytes, expected) {
+    const header = new TextEncoder().encode(JSON.stringify(meta));
+    if (header.length > HEADER_SIZE) throw new Error('A identificação do rascunho é longa demais.');
+    const body = new Uint8Array(4 + header.length + bytes.length);
+    new DataView(body.buffer).setUint32(0, header.length, true);
+    body.set(header, 4);
+    body.set(bytes, 4 + header.length);
+    return call('write_draft', body, { 'x-draft-previous': expected ?? 'new' });
+  },
+  remove: ({ id, version }) => call('remove_draft', { id, version }),
+};
 function browserLibrary(): Workspace {
   return {
+    id: 'browser', drafts: browserDrafts,
     label: browserLabel,
     entries: () =>
       transaction<Entry[]>('files', 'readonly', (s, done) => {
@@ -147,7 +213,23 @@ function fileEntry(f: File): Entry {
     revision: `${f.lastModified}-${f.size}`,
   };
 }
-function folderLibrary(dir: Directory): Workspace {
+async function folderId(dir: Directory): Promise<string> {
+  type Folder = { id: string; handle: Directory };
+  const resolve = async () => {
+    const known = await transaction<Folder[]>('settings', 'readonly', (s, done) => {
+      const req = s.get('folderIds');
+      req.onsuccess = () => done(req.result ?? []);
+    });
+    for (const folder of known) if (await dir.isSameEntry(folder.handle)) return folder.id;
+    const id = 'folder:' + uid();
+    await transaction<void>('settings', 'readwrite', (s) => {
+      s.put([...known, { id, handle: dir }], 'folderIds');
+    });
+    return id;
+  };
+  return navigator.locks ? navigator.locks.request('whiteboardstruct:folder-ids', resolve) : resolve();
+}
+function folderLibrary(dir: Directory, id: string): Workspace {
   const save = async (name: string, bytes: Uint8Array<ArrayBuffer>, revision?: string) => {
     let handle: FileRef | undefined;
     try {
@@ -168,6 +250,7 @@ function folderLibrary(dir: Directory): Workspace {
     return fileEntry(await handle.getFile());
   };
   return {
+    id, drafts: browserDrafts,
     label: dir.name,
     async entries() {
       const files: Entry[] = [];
@@ -193,10 +276,10 @@ export async function workspaceOptions(): Promise<{ default: string; recent?: st
 }
 export async function openWorkspace(mode: Mode): Promise<Workspace | undefined> {
   if (native()) {
-    const label = await call<string | null>('open_workspace', { mode });
-    if (label)
+    const folder = await call<{ label: string; id: string } | null>('open_workspace', { mode });
+    if (folder)
       return {
-        label,
+        ...folder, drafts: nativeDrafts,
         entries: () => call<Entry[]>('list_boards'),
         read: async (name, prefix = false) =>
           new Uint8Array(await call<ArrayBuffer>('read_board', { name, prefix })),
@@ -227,7 +310,7 @@ export async function openWorkspace(mode: Mode): Promise<Workspace | undefined> 
     if (handle && (await handle.requestPermission({ mode: 'readwrite' })) !== 'granted')
       throw new Error('Acesso à pasta não concedido.');
   }
-  const library = handle ? folderLibrary(handle) : browserLibrary();
+  const library = handle ? folderLibrary(handle, await folderId(handle)) : browserLibrary();
   await remember({ label: library.label, handle });
   return library;
 }
@@ -250,7 +333,14 @@ export async function listCards(space: Workspace): Promise<LibraryEntry[]> {
 }
 export async function importPackage(file: File): Promise<OpenBoard> {
   const document = unpack(await blobBytes(file));
-  return { ...document, imported: true, libraryId: uid() };
+  return { ...document, imported: true, origin: file.name, libraryId: uid() };
+}
+
+export async function restoreDraft(space: Workspace, meta: DraftMeta): Promise<OpenBoard> {
+  if (meta.workspace !== space.id) throw staleDraft();
+  const doc = unpack(await space.drafts.read(meta));
+  if (doc.board.id !== meta.boardId) throw new Error('O quadro do rascunho é inválido.');
+  return { ...doc, recovery: meta, entry: meta.entry, libraryId: meta.libraryId, origin: meta.origin };
 }
 
 export async function exportPackage(name: string, bytes: Uint8Array<ArrayBuffer>) {

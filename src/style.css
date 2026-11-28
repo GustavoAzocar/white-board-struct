@@ -603,6 +603,33 @@ kbd {
   min-height: 0;
   overflow: hidden;
 }
+.draft-status {
+  position: absolute;
+  right: 15px;
+  bottom: 64px;
+  max-width: min(390px, calc(100% - 85px));
+  padding: 5px 9px;
+  border-radius: 5px;
+  color: #48556a;
+  background: #ffffffef;
+  font-size: 13px;
+  pointer-events: none;
+}
+.draft-error { pointer-events: auto; border: 1px solid #c68148; }
+.draft-error button { display: block; }
+.recovery-list {
+  margin: 0 0 24px;
+  padding: 18px 22px;
+  border: 1px solid #d7dced;
+  border-radius: 12px;
+  background: #f8f9ff;
+}
+.recovery-list h2 { margin: 0 0 6px; font-size: 19px; }
+.recovery-row, .recovery-actions { display: flex; align-items: center; gap: 12px; }
+.recovery-row { justify-content: space-between; flex-wrap: wrap; padding: 8px 0; }
+.recovery-row + .recovery-row { border-top: 1px solid #dce0ea; }
+.recovery-row > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.recovery-row small { display: block; color: #596477; margin-top: 3px; }
 .board-surface,
 .drawing {
   position: absolute;

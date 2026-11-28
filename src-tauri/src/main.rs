@@ -12,6 +12,7 @@ use std::{
 use tauri::{ipc::{InvokeBody, Request, Response}, AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tempfile::NamedTempFile;
+mod recovery;
 
 const MAX_FILE: u64 = 128 * 1024 * 1024;
 const PREFIX: u64 = 65536;
@@ -21,6 +22,8 @@ struct Workspace(Mutex<Option<PathBuf>>);
 
 #[derive(Serialize)]
 struct Options { default: String, recent: Option<PathBuf> }
+#[derive(Serialize)]
+struct ActiveFolder { label: String, id: String }
 #[derive(Serialize)]
 struct Entry { name: String, modified: u64, size: u64, revision: String }
 
@@ -47,7 +50,7 @@ fn atomic_write(path: &Path, bytes: &[u8], replace: bool) -> Result<()> {
     Ok(())
 }
 #[tauri::command]
-async fn open_workspace(app: AppHandle, state: State<'_, Workspace>, mode: String) -> Result<Option<String>> {
+async fn open_workspace(app: AppHandle, state: State<'_, Workspace>, mode: String) -> Result<Option<ActiveFolder>> {
     let dir = match mode.as_str() {
         "default" => {
             let p = default_folder(&app)?;
@@ -66,8 +69,9 @@ async fn open_workspace(app: AppHandle, state: State<'_, Workspace>, mode: Strin
     let config = settings(&app)?;
     fs::create_dir_all(config.parent().ok_or("Configuração inválida.")?).map_err(message)?;
     atomic_write(&config, &serde_json::to_vec(&dir).map_err(message)?, true)?;
+    let folder = ActiveFolder { label: dir.display().to_string(), id: root.display().to_string() };
     *state.0.lock().map_err(message)? = Some(root);
-    Ok(Some(dir.display().to_string()))
+    Ok(Some(folder))
 }
 fn entry_path(root: &Path, name: &str) -> Result<PathBuf> {
     let p = Path::new(name);
@@ -159,7 +163,8 @@ async fn export_board(app: AppHandle, request: Request<'_>) -> Result<bool> {
 }
 fn main() {
     tauri::Builder::default().manage(Workspace::default()).plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![workspace_options, open_workspace, list_boards, read_board, write_board, export_board])
+        .invoke_handler(tauri::generate_handler![workspace_options, open_workspace, list_boards, read_board, write_board, export_board,
+            recovery::list_drafts, recovery::read_draft, recovery::write_draft, recovery::remove_draft])
         .run(tauri::generate_context!()).expect("Falha ao iniciar WhiteboardStruct");
 }
 

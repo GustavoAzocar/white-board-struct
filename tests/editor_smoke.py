@@ -12,6 +12,7 @@ import urllib.request
 from zipfile import ZipFile
 
 from playwright.sync_api import expect, sync_playwright
+from recovery_smoke import check_recovery, check_recovery_folders
 
 ROOT = Path(__file__).resolve().parents[1]
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWZkAAAAASUVORK5CYII=")
@@ -465,11 +466,13 @@ def main():
             browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH") or None, args=["--no-sandbox", "--disable-dev-shm-usage"])
             run(browser, url, Path(tmp))
             check_history(browser, url)
+            check_recovery(browser, url, PNG)
+            check_recovery_folders(browser, url, ROOT / "tests" / "fixtures" / "whiteboardstruct-0.1.0.wbs")
             check_legacy_board(browser, url, Path(tmp))
             check_workspace_switching(browser, url)
             check_touch_viewport(browser, url)
             browser.close()
-        print("Editor, histórico, biblioteca, clipboard e portabilidade verificados.")
+        print("Editor, histórico, recuperação, biblioteca, clipboard e portabilidade verificados.")
     finally:
         server.terminate()
         server.wait(timeout=10)

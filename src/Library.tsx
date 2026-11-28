@@ -20,6 +20,7 @@ import { MAX_ARCHIVE, unpack } from './archive';
 import { canPick, importPackage, listCards, native, openWorkspace, workspaceOptions } from './storage';
 import type { Entry, LibraryEntry, Mode, OpenBoard, Workspace } from './storage';
 import { Brand, IconButton, OpenFileButton, errorMessage } from './ui';
+import { RecoveryList } from './RecoveryList';
 
 function GeometryPlate() {
   return (
@@ -372,6 +373,7 @@ export function Library({
             </button>
           </div>
         </div>
+        <RecoveryList space={space} refresh={refresh} onBoard={onBoard} />
         <div className="library-columns">
           <section className="saved-section">
             <div className="section-heading">
@@ -438,7 +440,7 @@ export function Library({
             <button
               className="template-card"
               onClick={() =>
-                onBoard({ board: lesson(), camera: { ...initialCamera, zoom: 0.9 }, imported: true })
+                onBoard({ board: lesson(), camera: { ...initialCamera, zoom: 0.9 }, imported: true, origin: 'Modelo Roteiro de aula' })
               }
             >
               <TemplatePreview />

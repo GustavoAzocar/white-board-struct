@@ -15,6 +15,7 @@ export type CanvasActions = {
   finish(): void;
   cancel(): void;
   hasPending(): boolean;
+  snapshot(): Board;
   fit(): void;
   zoom(factor: number): void;
   images(files: File[]): Promise<void>;
@@ -25,6 +26,7 @@ type Props = {
   current: () => Board;
   change: (b: Board) => void;
   onPendingChange: (pending: boolean) => void;
+  onEditActivity: () => void;
   camera: Camera;
   onCamera: (v: Camera) => void;
   tool: Tool;
@@ -69,7 +71,7 @@ export function BoardCanvas(p: Props) {
     touches = useRef(new Map<number, Point>());
   const space = useRef(false),
     [moving, setMoving] = useState(false);
-  const [draft, setDraft] = useState<Board | null>(null),
+  const [draft, setDraftState] = useState<Board | null>(null),
     [source, setSource] = useState<string | null>(null);
   const [edit, setEdit] = useState<Edit | null>(null),
     editRef = useRef<Edit | null>(null);
@@ -93,9 +95,15 @@ export function BoardCanvas(p: Props) {
     p.onCamera(v);
   };
   const editTo = (v: Edit | null) => {
+    const changed = textChanged(v) || textChanged(editRef.current);
     editRef.current = v;
     setEdit(v);
+    if (changed) p.onEditActivity();
   };
+  function setDraft(value: Board | null) {
+    setDraftState(value);
+    if (value || draft) p.onEditActivity();
+  }
   const local = (client: Point): Point => {
     const r = host.current!.getBoundingClientRect();
     return { x: client.x - r.left, y: client.y - r.top };
@@ -107,25 +115,25 @@ export function BoardCanvas(p: Props) {
     ...b,
     items: b.items.map((v) => (v.id === i.id ? i : v)),
   });
+  function withText(b: Board, e: Edit | null): Board {
+    if (!e || !textChanged(e)) return b;
+    const value = e.value.trimEnd();
+    if (e.fresh) return { ...b, items: [...b.items, { ...e.item, text: value } as Caption] };
+    const old = b.items.find((i) => i.id === e.item.id);
+    if (old?.kind === 'text' && old.text !== value)
+      return value.trim() ? changeItem(b, { ...old, text: value }) : removeItems(b, new Set([old.id]));
+    if (old?.kind === 'shape' && old.label !== value) return changeItem(b, { ...old, label: value });
+    return b;
+  }
   function finishEdit() {
     const e = editRef.current;
     if (!e) return;
+    const b = p.current(), next = withText(b, e);
     editTo(null);
-    if (!textChanged(e)) return;
-    const b = p.current(),
-      value = e.value.trimEnd();
-    if (e.fresh) {
-      p.change({ ...b, items: [...b.items, { ...e.item, text: value } as Caption] });
-      p.select(e.item.id);
-      return;
+    if (next !== b) {
+      p.change(next);
+      if (e.fresh) p.select(e.item.id);
     }
-    const old = b.items.find((i) => i.id === e.item.id);
-    if (old?.kind === 'text' && old.text !== value) {
-      p.change(
-        value.trim() ? changeItem(b, { ...old, text: value }) : removeItems(b, new Set([old.id])),
-      );
-    } else if (old?.kind === 'shape' && old.label !== value)
-      p.change(changeItem(b, { ...old, label: value }));
   }
   function begin(item: Caption | Figure, fresh = false) {
     editTo({ item, value: item.kind === 'text' ? item.text : item.label, fresh });
@@ -142,21 +150,23 @@ export function BoardCanvas(p: Props) {
     editTo(null);
     setSource(null);
   }
-  function finishGesture() {
-    const g = gesture.current;
-    if (!g) return;
-    resetGesture();
-    if (!gestureChanged(g)) return;
-    const b = p.current();
-    if (g.type === 'ink') p.change({ ...b, items: [...b.items, g.item] });
-    if (g.type === 'erase') p.change(removeItems(b, g.ids));
+  function withGesture(b: Board, g: Gesture | null): Board {
+    if (!g || !gestureChanged(g)) return b;
+    if (g.type === 'ink') return { ...b, items: [...b.items, g.item] };
+    if (g.type === 'erase') return removeItems(b, g.ids);
     if (g.type === 'move' || g.type === 'resize') {
       const item = b.items.find((i) => i.id === g.item.id);
-      if (!item || item.kind === 'edge') return;
-      if (g.type === 'move') p.change(changeItem(b, { ...item, x: g.item.x, y: g.item.y }));
-      else if ('w' in item && 'w' in g.item)
-        p.change(changeItem(b, { ...item, w: g.item.w, h: g.item.h }));
+      if (!item || item.kind === 'edge') return b;
+      if (g.type === 'move') return changeItem(b, { ...item, x: g.item.x, y: g.item.y });
+      if ('w' in item && 'w' in g.item) return changeItem(b, { ...item, w: g.item.w, h: g.item.h });
     }
+    return b;
+  }
+  function finishGesture() {
+    if (!gesture.current) return;
+    const b = p.current(), next = withGesture(b, gesture.current);
+    resetGesture();
+    if (next !== b) p.change(next);
   }
   function finish() {
     finishGesture();
@@ -209,6 +219,7 @@ export function BoardCanvas(p: Props) {
     finish,
     cancel,
     hasPending: () => gestureChanged(gesture.current) || textChanged(editRef.current),
+    snapshot: () => withText(withGesture(p.current(), gesture.current), editRef.current),
     fit: () => setCamera(fit(p.current().items, view)),
     zoom: (factor) => setCamera(zoomAt(camera.current, factor, { x: view.w / 2, y: view.h / 2 }, view)),
     images: (files) => insertImages(files),
