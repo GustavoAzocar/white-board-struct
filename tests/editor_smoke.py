@@ -12,6 +12,7 @@ import urllib.request
 from zipfile import ZipFile
 
 from playwright.sync_api import expect, sync_playwright
+from clipboard_smoke import check_selection_clipboard
 from activation_smoke import check_activation_queue
 from conflicts_smoke import check_file_conflicts, check_folder_conflicts
 from recovery_smoke import check_recovery, check_recovery_folders
@@ -467,6 +468,7 @@ def main():
         with sync_playwright() as pw, tempfile.TemporaryDirectory() as tmp:
             browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH") or None, args=["--no-sandbox", "--disable-dev-shm-usage"])
             run(browser, url, Path(tmp))
+            check_selection_clipboard(browser, url)
             check_history(browser, url)
             check_recovery(browser, url, PNG)
             check_recovery_folders(browser, url, ROOT / "tests" / "fixtures" / "whiteboardstruct-0.1.0.wbs")

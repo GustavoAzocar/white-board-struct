@@ -4,6 +4,7 @@ import { bounds, edges, fit, removeItems, uid, world, zoomAt } from './model';
 import type { Board, Camera, Caption, Figure, Ink, Item, Point, ShapeKind, Tool } from './model';
 import { checkImageCapacity } from './archive';
 import { imageAsset, Scene } from './scene';
+import { useSelectionClipboard } from './use-selection-clipboard';
 
 export const shapeNames: Record<ShapeKind, string> = {
   process: 'Processo',
@@ -109,6 +110,18 @@ export function BoardCanvas(p: Props) {
     return { x: client.x - r.left, y: client.y - r.top };
   };
   const toWorld = (client: Point) => world(local(client), camera.current, view);
+  const clipboard = useSelectionClipboard({
+    current: p.current,
+    selected: p.selected ? [p.selected] : [],
+    change: p.change,
+    destination: () => pointer.current ? toWorld(pointer.current) : camera.current,
+    blocked: () => p.present || !!gesture.current || !!editRef.current || !!document.querySelector('[aria-modal=true]'),
+    select(ids) {
+      p.select(ids[0] ?? null);
+      p.setTool('select');
+    },
+    notice: p.notice,
+  });
   const atItem = (x: number, y: number) =>
     document.elementFromPoint(x, y)?.closest('[data-item]')?.getAttribute('data-item') ?? null;
   const changeItem = (b: Board, i: Item): Board => ({
@@ -261,12 +274,13 @@ export function BoardCanvas(p: Props) {
   useEffect(() => {
     const editable = (target: EventTarget | null) =>
       target instanceof Element &&
-      !!target.closest('input,textarea,[contenteditable=true],dialog,[role=dialog]');
+      !!target.closest('input,textarea,select,[contenteditable]:not([contenteditable=false]),dialog,[role=dialog]');
     const down = (e: KeyboardEvent) => {
+      if (!editable(e.target)) clipboard.keyDown(e);
       // Some desktop webviews deliver a native paste only to an editable element.
       if (
         (e.ctrlKey || e.metaKey) &&
-        e.key.toLowerCase() === 'v' &&
+        e.key.toLowerCase() === 'v' && !e.altKey && !e.defaultPrevented &&
         !p.present &&
         !editable(e.target) &&
         !document.querySelector('[aria-modal=true]')
@@ -301,6 +315,10 @@ export function BoardCanvas(p: Props) {
       if (fromCanvas) {
         e.preventDefault();
         area.current?.focus({ preventScroll: true });
+      }
+      if (clipboard.pasteText(e.clipboardData?.getData('text/plain') ?? '')) {
+        e.preventDefault();
+        return;
       }
       const items = Array.from(e.clipboardData?.items ?? [])
         .filter((i) => i.kind === 'file' && i.type.startsWith('image/'))

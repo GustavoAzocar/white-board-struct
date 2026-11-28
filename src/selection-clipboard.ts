@@ -1,0 +1,62 @@
+import { strFromU8, strToU8 } from 'fflate';
+import { MAX_ARCHIVE, checkBoardCapacity, pack, unpack } from './archive.ts';
+import { blank, contentBounds, initialCamera, uid, usedImageIds } from './model.ts';
+import type { Board, Item, Point } from './model.ts';
+
+const PREFIX = 'WhiteboardStruct/selection-v1:';
+type Fragment = Pick<Board, 'items' | 'assets'>;
+
+// A connector travels only with both endpoints. Preserve the original stacking order.
+export function copySelection(board: Board, ids: ReadonlySet<string>): Fragment | null {
+  const items = board.items.filter(item => item.kind === 'edge'
+    ? ids.has(item.from) && ids.has(item.to)
+    : ids.has(item.id));
+  if (!items.length) return null;
+  const assets = Object.fromEntries(Array.from(usedImageIds(items), id => [id, board.assets[id]]));
+  return structuredClone({ items, assets });
+}
+
+export function clipboardText(fragment: Fragment): string {
+  const bytes = pack({ ...blank('Seleção'), ...fragment }, initialCamera);
+  return PREFIX + btoa(strFromU8(bytes, true));
+}
+
+export function readClipboardText(text: string): Fragment | null {
+  if (!text.startsWith(PREFIX)) return null;
+  if (text.length - PREFIX.length > Math.ceil(MAX_ARCHIVE / 3) * 4)
+    throw new Error('A seleção excede o tamanho máximo de 128 MiB.');
+  try {
+    const { items, assets } = unpack(strToU8(atob(text.slice(PREFIX.length)), true)).board;
+    if (!items.length) throw new Error();
+    return { items, assets };
+  } catch {
+    throw new Error('Não foi possível ler a seleção copiada.');
+  }
+}
+
+// With a destination, center the group there. Duplicating offsets it in world coordinates.
+export function pasteSelection(board: Board, fragment: Fragment, destination?: Point) {
+  const box = contentBounds(fragment.items);
+  if (!box) throw new Error('A seleção não contém objetos para colar.');
+  const dx = destination ? destination.x - (box.x + box.w / 2) : 24;
+  const dy = destination ? destination.y - (box.y + box.h / 2) : 24;
+  const itemIds = new Map(fragment.items.map(item => [item.id, uid()]));
+  const assetIds = new Map<string, string>();
+  const assets = { ...board.assets };
+  for (const [oldId, asset] of Object.entries(fragment.assets)) {
+    const id = uid();
+    assetIds.set(oldId, id);
+    assets[id] = structuredClone(asset);
+  }
+  const inserted = fragment.items.map((item): Item => {
+    const id = itemIds.get(item.id)!;
+    if (item.kind === 'edge')
+      return { ...item, id, from: itemIds.get(item.from)!, to: itemIds.get(item.to)! };
+    const position = { id, x: item.x + dx, y: item.y + dy };
+    if (item.kind === 'image') return { ...item, ...position, asset: assetIds.get(item.asset)! };
+    return { ...structuredClone(item), ...position };
+  });
+  const next = { ...board, items: [...board.items, ...inserted], assets };
+  checkBoardCapacity(next);
+  return { board: next, ids: inserted.map(item => item.id) };
+}
