@@ -1,7 +1,10 @@
-import { cardFromPrefix, EXT, HEADER_SIZE, MAX_ARCHIVE } from './archive.ts';
+import { cardFromPrefix, EXT, HEADER_SIZE, MAX_ARCHIVE, unpack } from './archive.ts';
 import type { Card } from './archive.ts';
+import { uid } from './model.ts';
+import type { BoardDocument } from './model.ts';
 
 export type Entry = { name: string; modified: number; size: number; revision: string };
+export type OpenBoard = BoardDocument & { entry?: Entry; imported?: boolean; libraryId?: string };
 export type LibraryEntry = Entry & { card?: Card };
 export type Workspace = {
   label: string;
@@ -245,6 +248,11 @@ export async function listCards(space: Workspace): Promise<LibraryEntry[]> {
   }
   return cards;
 }
+export async function importPackage(file: File): Promise<OpenBoard> {
+  const document = unpack(await blobBytes(file));
+  return { ...document, imported: true, libraryId: uid() };
+}
+
 export async function exportPackage(name: string, bytes: Uint8Array<ArrayBuffer>) {
   if (native())
     return call<boolean>('export_board', bytes, { 'x-board-name': encodeURIComponent(name) });

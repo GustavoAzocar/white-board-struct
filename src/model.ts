@@ -31,7 +31,9 @@ export type Board = {
   items: Item[];
   assets: Record<string, Asset>;
 };
+export type BoardDocument = { board: Board; camera: Camera };
 export const initialCamera: Camera = { x: 0, y: 0, zoom: 1 };
+export const defaultGrid = true;
 export const colors = [
   ['Grafite', '#26334b'],
   ['Índigo', '#394ad0'],
@@ -44,7 +46,7 @@ export const colors = [
 ] as const;
 export const uid = () => crypto.randomUUID();
 export function blank(title = 'Quadro sem título'): Board {
-  return { id: uid(), title, created: new Date().toISOString(), grid: true, items: [], assets: {} };
+  return { id: uid(), title, created: new Date().toISOString(), grid: defaultGrid, items: [], assets: {} };
 }
 export function world(screen: Point, camera: Camera, view: { w: number; h: number }): Point {
   return {

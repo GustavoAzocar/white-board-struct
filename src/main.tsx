@@ -6,9 +6,8 @@ import '@fontsource/barlow/latin-500.css';
 import '@fontsource/barlow/latin-600.css';
 import '@fontsource/barlow/latin-700.css';
 import { Editor } from './Editor';
-import type { OpenBoard } from './Editor';
 import { Setup, Library } from './Library';
-import type { Workspace } from './storage';
+import type { OpenBoard, Workspace } from './storage';
 import './style.css';
 
 function App() {
@@ -25,7 +24,14 @@ function App() {
   return (
     <>
       {board && space ? (
-        <Editor initial={board} space={space} onBack={() => setBoard(undefined)} notice={notice} />
+        <Editor
+          key={board.libraryId ?? board.board.id}
+          initial={board}
+          space={space}
+          onOpen={setBoard}
+          onBack={() => setBoard(undefined)}
+          notice={notice}
+        />
       ) : setup || !space ? (
         <Setup
           onOpen={(s) => {

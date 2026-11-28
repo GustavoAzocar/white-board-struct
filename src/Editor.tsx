@@ -35,12 +35,13 @@ import type { Brush, CanvasActions } from './BoardCanvas';
 import { colors, removeItems } from './model';
 import type { Board, Camera, ShapeKind, Tool } from './model';
 import { filename, pack } from './archive';
-import { exportPackage } from './storage';
-import type { Entry, Workspace } from './storage';
+import { exportPackage, importPackage } from './storage';
+import type { OpenBoard, Workspace } from './storage';
 import { thumbnail } from './scene';
-import { IconButton, Mark, Modal, errorMessage } from './ui';
+import { IconButton, Mark, Modal, OpenFileButton, errorMessage } from './ui';
 
-export type OpenBoard = { board: Board; camera: Camera; entry?: Entry; imported?: boolean };
+type Destination = 'library' | 'close' | OpenBoard;
+type FileOperation = 'read' | 'write' | null;
 const tools: { id: Tool | 'image'; name: string; key: string; icon: LucideIcon }[] = [
   { id: 'select', name: 'Selecionar', key: 'V', icon: MousePointer2 },
   { id: 'hand', name: 'Mover quadro', key: 'H', icon: Hand },
@@ -70,11 +71,13 @@ const figureTools: { id: ShapeKind | 'connect'; name: string; icon: LucideIcon }
 export function Editor({
   initial,
   space,
+  onOpen,
   onBack,
   notice,
 }: {
   initial: OpenBoard;
   space: Workspace;
+  onOpen: (next: OpenBoard) => void;
   onBack: () => void;
   notice: (s: string) => void;
 }) {
@@ -91,9 +94,9 @@ export function Editor({
   const [selected, select] = useState<string | null>(null),
     [present, setPresent] = useState(false),
     [help, setHelp] = useState(false);
-  const [exit, setExit] = useState<'library' | 'close' | null>(null),
-    [busy, setBusy] = useState(false),
-    lock = useRef(false);
+  const [exit, setExit] = useState<Destination | null>(null),
+    [busy, setBusy] = useState<FileOperation>(null),
+    lock = useRef<FileOperation>(null);
   const [title, setTitle] = useState(board.title),
     input = useRef<HTMLInputElement>(null),
     imageInput = useRef<HTMLInputElement>(null);
@@ -182,8 +185,8 @@ export function Editor({
     const doc = latest.current,
       view = cam.current,
       old = file.current;
-    lock.current = true;
-    setBusy(true);
+    lock.current = 'write';
+    setBusy('write');
     try {
       const preview = await thumbnail(doc).catch(() => undefined),
         bytes = pack(doc, view, preview);
@@ -192,7 +195,8 @@ export function Editor({
           notice('Cópia do quadro exportada.');
         return true;
       }
-      const info = await space.write(old?.name ?? filename(doc.title, doc.id), bytes, old?.revision);
+      const name = old?.name ?? filename(doc.title, initial.libraryId ?? doc.id);
+      const info = await space.write(name, bytes, old?.revision);
       file.current = info;
       setEntry(info);
       savedCamera.current = view;
@@ -203,18 +207,37 @@ export function Editor({
       notice(errorMessage(e));
       return false;
     } finally {
-      lock.current = false;
-      setBusy(false);
+      lock.current = null;
+      setBusy(null);
     }
   }
-  async function leave(where: 'library' | 'close') {
+  async function leave(where: Destination) {
     if (where === 'close') await window.__TAURI__?.window.getCurrentWindow().destroy();
-    else onBack();
+    else if (where === 'library') onBack();
+    else {
+      onOpen(where);
+      notice('Arquivo aberto. Salve para adicionar uma cópia à sua biblioteca.');
+    }
   }
-  function back() {
+  function requestLeave(where: Destination) {
+    const before = latest.current;
     flush();
-    if (guard.current || latest.current !== board) setExit('library');
-    else void leave('library');
+    if (guard.current || latest.current !== before) setExit(where);
+    else void leave(where);
+  }
+  async function openFile(source: File) {
+    if (lock.current) return;
+    lock.current = 'read';
+    setBusy('read');
+    try {
+      const next = await importPackage(source);
+      requestLeave(next);
+    } catch (e) {
+      notice(errorMessage(e));
+    } finally {
+      lock.current = null;
+      setBusy(null);
+    }
   }
   useEffect(() => {
     function unload(e: BeforeUnloadEvent) {
@@ -229,9 +252,13 @@ export function Editor({
     window.__TAURI__?.window
       .getCurrentWindow()
       .onCloseRequested((e) => {
+        if (lock.current === 'read') {
+          e.preventDefault();
+          return;
+        }
         if (
           guard.current ||
-          lock.current ||
+          lock.current === 'write' ||
           document.activeElement?.matches('.inline-text,.title-input')
         ) {
           e.preventDefault();
@@ -374,7 +401,11 @@ export function Editor({
       {!present && (
         <header className="editor-header">
           <div className="doc-identity">
-            <IconButton label="Voltar para Meus quadros" onClick={back}>
+            <IconButton
+              label="Voltar para Meus quadros"
+              onClick={() => requestLeave('library')}
+              disabled={!!busy}
+            >
               <ArrowLeft size={19} />
             </IconButton>
             <Mark />
@@ -394,7 +425,7 @@ export function Editor({
               <small>
                 <i className={'status-dot ' + (dirty ? 'unsaved' : '')} />
                 {busy
-                  ? 'Gravando…'
+                  ? (busy === 'read' ? 'Abrindo…' : 'Gravando…')
                   : !entry
                     ? 'Quadro novo'
                     : dirty
@@ -422,12 +453,13 @@ export function Editor({
                 <Redo2 />
               </IconButton>
             </div>
+            <OpenFileButton compact onFile={openFile} disabled={!!busy} />
             <button
               className="btn quiet export-button"
               aria-label="Exportar"
               title="Exportar quadro (Ctrl+Shift+S)"
               onClick={() => void persist(true)}
-              disabled={busy}
+              disabled={!!busy}
             >
               <ArrowDownToLine /> <span>Exportar</span>
             </button>
@@ -444,7 +476,7 @@ export function Editor({
               aria-label="Salvar"
               title="Salvar quadro (Ctrl+S)"
               onClick={() => void persist()}
-              disabled={busy}
+              disabled={!!busy}
             >
               <Save /> <span>Salvar</span>
             </button>
@@ -683,24 +715,27 @@ export function Editor({
         </Modal>
       )}
       {exit && (
-        <Modal title="Salvar antes de sair?" onClose={() => setExit(null)}>
+        <Modal
+          title={typeof exit === 'object' ? 'Salvar antes de abrir outro quadro?' : 'Salvar antes de sair?'}
+          onClose={() => { if (!lock.current) setExit(null); }}
+        >
           <p>Há alterações no quadro atual. Você pode salvá-las na pasta escolhida antes de sair.</p>
           <div className="modal-buttons">
-            <button className="btn quiet" disabled={busy} onClick={() => setExit(null)}>
+            <button className="btn quiet" disabled={!!busy} onClick={() => setExit(null)}>
               Continuar editando
             </button>
-            <button className="btn outline" disabled={busy} onClick={() => void leave(exit)}>
+            <button className="btn outline" disabled={!!busy} onClick={() => void leave(exit)}>
               Descartar
             </button>
             <button
               className="btn primary"
-              disabled={busy}
+              disabled={!!busy}
               onClick={async () => {
                 if (await persist()) void leave(exit);
                 else setExit(null);
               }}
             >
-              Salvar e sair
+              {typeof exit === 'object' ? 'Salvar e abrir' : 'Salvar e sair'}
             </button>
           </div>
         </Modal>

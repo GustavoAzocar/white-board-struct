@@ -14,14 +14,12 @@ import {
   Plus,
   RefreshCw,
   Type,
-  Upload,
 } from 'lucide-react';
-import { blank, initialCamera, lesson, uid } from './model';
+import { blank, initialCamera, lesson } from './model';
 import { MAX_ARCHIVE, unpack } from './archive';
-import { canPick, listCards, native, openWorkspace, workspaceOptions } from './storage';
-import type { Entry, LibraryEntry, Mode, Workspace } from './storage';
-import type { OpenBoard } from './Editor';
-import { Brand, IconButton, errorMessage } from './ui';
+import { canPick, importPackage, listCards, native, openWorkspace, workspaceOptions } from './storage';
+import type { Entry, LibraryEntry, Mode, OpenBoard, Workspace } from './storage';
+import { Brand, IconButton, OpenFileButton, errorMessage } from './ui';
 
 function GeometryPlate() {
   return (
@@ -306,8 +304,7 @@ export function Library({
   const [cards, setCards] = useState<LibraryEntry[]>([]),
     [loading, setLoading] = useState(true),
     [error, setError] = useState('');
-  const [refresh, setRefresh] = useState(0),
-    input = useRef<HTMLInputElement>(null);
+  const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -327,21 +324,23 @@ export function Library({
     };
   }, [space, refresh]);
   const opening = useRef(false);
+  useEffect(() => () => { opening.current = false; }, []);
   async function open(from: Entry | File) {
     if (opening.current) return;
     opening.current = true;
     try {
-      if (from.size > MAX_ARCHIVE) throw new Error('O arquivo excede 128 MiB.');
+      let next: OpenBoard;
       if (from instanceof File) {
-        const packed = unpack(new Uint8Array(await from.arrayBuffer()));
-        onBoard({ ...packed, board: { ...packed.board, id: uid() }, imported: true });
-        notice('Arquivo aberto. Salve para adicionar uma cópia à sua biblioteca.');
+        next = await importPackage(from);
       } else {
-        const packed = unpack(await space.read(from.name));
-        onBoard({ ...packed, entry: from });
+        if (from.size > MAX_ARCHIVE) throw new Error('O arquivo excede 128 MiB.');
+        next = { ...unpack(await space.read(from.name)), entry: from };
       }
+      if (!opening.current) return;
+      onBoard(next);
+      if (from instanceof File) notice('Arquivo aberto. Salve para adicionar uma cópia à sua biblioteca.');
     } catch (e) {
-      notice(errorMessage(e));
+      if (opening.current) notice(errorMessage(e));
     } finally {
       opening.current = false;
     }
@@ -367,9 +366,7 @@ export function Library({
             </div>
           </div>
           <div className="library-actions">
-            <button className="btn outline" onClick={() => input.current?.click()}>
-              <Upload size={17} /> Abrir arquivo
-            </button>
+            <OpenFileButton onFile={open} />
             <button className="btn primary" onClick={newBoard}>
               <Plus size={18} /> Novo quadro
             </button>
@@ -455,18 +452,6 @@ export function Library({
             </button>
           </aside>
         </div>
-        <input
-          ref={input}
-          type="file"
-          accept=".wbs,application/zip"
-          hidden
-          aria-label="Abrir arquivo de quadro"
-          onChange={(e) => {
-            const file = e.currentTarget.files?.[0];
-            e.currentTarget.value = '';
-            if (file) void open(file);
-          }}
-        />
       </main>
     </Shell>
   );

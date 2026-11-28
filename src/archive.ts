@@ -1,13 +1,16 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import type { Zippable } from 'fflate';
-import { usedImageIds } from './model.ts';
-import type { Asset, Board, Camera, Item } from './model.ts';
+import type { UnzipFileFilter, Zippable } from 'fflate';
+import { defaultGrid, initialCamera, usedImageIds } from './model.ts';
+import type { Asset, Board, BoardDocument, Camera, Item } from './model.ts';
 
 export const EXT = '.wbs';
 export const MAX_ARCHIVE = 128 * 1024 * 1024;
 export const MAX_IMAGE = 24 * 1024 * 1024;
 const MAX_MANIFEST = 24 * 1024 * 1024;
 const MAX_ASSETS = 96 * 1024 * 1024;
+const MAX_ITEMS = 100000;
+const FORMAT = 'WhiteboardStruct';
+const WRITE_VERSION = 1;
 export const HEADER_SIZE = 65536;
 export const imageTypes: Record<string, string> = {
   'image/png': 'png',
@@ -16,7 +19,8 @@ export const imageTypes: Record<string, string> = {
   'image/gif': 'gif',
 };
 export type Card = { title: string; count: number; preview?: string };
-const broken = () => new Error('O arquivo não contém um quadro WhiteboardStruct válido.');
+const broken = () =>
+  new Error('O arquivo não contém um quadro WhiteboardStruct válido. Pode estar incompleto ou danificado.');
 const object = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
 const number = (v: unknown): v is number =>
@@ -46,7 +50,7 @@ function isItem(v: unknown): v is Item {
   if (!positive(v.w, 1e10) || !positive(v.h, 1e10)) return false;
   if (v.kind === 'shape')
     return (
-      ['process', 'decision', 'terminal'].includes(String(v.shape)) &&
+      (v.shape === 'process' || v.shape === 'decision' || v.shape === 'terminal') &&
       color(v.color) &&
       string(v.label, 2000)
     );
@@ -114,11 +118,27 @@ export function checkImageCapacity(board: Board, additionalBytes = 0) {
     const asset = board.assets[key];
     if (!asset || !Object.hasOwn(imageTypes, asset.mime))
       throw new Error('Uma imagem do quadro está indisponível.');
+    if (asset.bytes.length > MAX_IMAGE) throw new Error('Uma imagem do quadro excede 24 MiB.');
     total += asset.bytes.length;
   }
   if (total > MAX_ASSETS) throw new Error('As imagens deste quadro excedem 96 MiB no total.');
   return ids;
 }
+function writeManifest(board: Board, camera: Camera, assets: Record<string, string>) {
+  const { id, title, created, grid, items } = board;
+  const bytes = strToU8(
+    JSON.stringify({
+      format: FORMAT,
+      version: WRITE_VERSION,
+      board: { id, title, created, grid, items, assets },
+      camera,
+    }),
+  );
+  if (bytes.length > MAX_MANIFEST || items.length > MAX_ITEMS)
+    throw new Error('O quadro atingiu o limite de objetos ou traçados por arquivo.');
+  return bytes;
+}
+
 export function pack(board: Board, camera: Camera, preview?: string): Uint8Array<ArrayBuffer> {
   const card: Card = { title: board.title, count: board.items.length };
   if (preview && preview.length < 57000) card.preview = preview;
@@ -129,40 +149,33 @@ export function pack(board: Board, camera: Camera, preview?: string): Uint8Array
     assets[key] = asset.mime;
     entries[`assets/${key}.${imageTypes[asset.mime]}`] = [asset.bytes, { level: 0 }];
   }
-  const manifest = strToU8(
-    JSON.stringify({ format: 'WhiteboardStruct', version: 1, board: { ...board, assets }, camera }),
-  );
-  if (manifest.length > MAX_MANIFEST || board.items.length > 100000)
-    throw new Error('O quadro atingiu o limite de objetos ou traçados por arquivo.');
-  entries['board.json'] = manifest;
+  entries['board.json'] = writeManifest(board, camera, assets);
   return zipSync(entries, { level: 6 }) as Uint8Array<ArrayBuffer>;
 }
-export function unpack(raw: Uint8Array): { board: Board; camera: Camera } {
-  if (raw.length > MAX_ARCHIVE) throw new Error('O arquivo excede 128 MiB.');
-  let total = 0,
-    count = 0;
-  const seen = new Set<string>();
-  let entries: ReturnType<typeof unzipSync>;
+
+function readEntries(raw: Uint8Array, include: UnzipFileFilter) {
   try {
-    entries = unzipSync(raw, {
-      filter: (entry) => {
-        if (++count > 100005 || seen.has(entry.name)) throw broken();
-        seen.add(entry.name);
-        const manifest = entry.name === 'board.json';
-        if (!manifest && !/^assets\/[a-zA-Z0-9_-]{1,100}\.(png|jpg|webp|gif)$/.test(entry.name))
-          return false;
-        total += entry.originalSize;
-        if (
-          entry.originalSize > (manifest ? MAX_MANIFEST : MAX_IMAGE) ||
-          total > MAX_MANIFEST + MAX_ASSETS
-        )
-          throw broken();
+    return unzipSync(raw, {
+      filter(entry) {
+        if (!include(entry)) return false;
+        if (entry.compression === 0 && entry.size !== entry.originalSize) throw broken();
         return true;
       },
     });
   } catch {
     throw broken();
   }
+}
+
+function readManifest(raw: Uint8Array) {
+  const seen = new Set<string>();
+  const entries = readEntries(raw, ({ name, originalSize }) => {
+    if (seen.has(name) || seen.size >= MAX_ITEMS + 5) throw broken();
+    seen.add(name);
+    if (name !== 'board.json') return false;
+    if (originalSize > MAX_MANIFEST) throw broken();
+    return true;
+  });
   if (!entries['board.json']) throw broken();
   let manifest: unknown;
   try {
@@ -170,39 +183,66 @@ export function unpack(raw: Uint8Array): { board: Board; camera: Camera } {
   } catch {
     throw broken();
   }
-  if (!object(manifest) || manifest.format !== 'WhiteboardStruct') throw broken();
-  if (manifest.version !== 1)
-    throw new Error('Esta versão do arquivo precisa de uma versão mais recente do WhiteboardStruct.');
+  if (!object(manifest) || manifest.format !== FORMAT) throw broken();
+  const version = manifest.version;
+  if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1) throw broken();
+  if (version === 1) return normalizeV1(manifest);
+  throw new Error(`O formato .wbs v${version} precisa de uma versão mais recente do WhiteboardStruct.`);
+}
+
+function normalizeV1(manifest: Record<string, unknown>) {
   const b = manifest.board;
+  if (!object(b)) throw broken();
+  const grid = b.grid === undefined ? defaultGrid : b.grid;
+  const media = b.assets === undefined ? {} : b.assets;
+  const camera = manifest.camera === undefined ? { ...initialCamera } : manifest.camera;
   if (
-    !object(b) ||
     !id(b.id) ||
     !string(b.title, 180) ||
     !string(b.created, 60) ||
     !Number.isFinite(Date.parse(b.created)) ||
-    typeof b.grid !== 'boolean' ||
-    !object(b.assets) ||
+    typeof grid !== 'boolean' ||
+    !object(media) ||
     !Array.isArray(b.items) ||
-    b.items.length > 100000 ||
+    b.items.length > MAX_ITEMS ||
     !b.items.every(isItem) ||
-    !validCamera(manifest.camera)
+    !validCamera(camera)
   )
     throw broken();
-  const items = b.items as Item[];
+  const items = b.items;
   if (new Set(items.map((i) => i.id)).size !== items.length) throw broken();
   const shapes = new Set(items.filter((i) => i.kind === 'shape').map((i) => i.id));
-  const assets: Record<string, Asset> = {};
-  let imageBytes = 0;
-  for (const key of usedImageIds(items)) {
-    const mime = b.assets[key];
-    if (typeof mime !== 'string' || !Object.hasOwn(imageTypes, mime)) throw broken();
-    const bytes = entries[`assets/${key}.${imageTypes[mime]}`];
-    if (!bytes || !validImage(bytes, mime) || (imageBytes += bytes.length) > MAX_ASSETS) throw broken();
-    assets[key] = { mime, bytes: bytes as Uint8Array<ArrayBuffer> };
-  }
   if (items.some((i) => i.kind === 'edge' && (!shapes.has(i.from) || !shapes.has(i.to)))) throw broken();
-  return {
-    board: { id: b.id, title: b.title, created: b.created, grid: b.grid, items, assets },
-    camera: manifest.camera,
-  };
+  return { board: { id: b.id, title: b.title, created: b.created, grid, items }, camera, media };
+}
+
+function readAssets(raw: Uint8Array, items: Item[], media: Record<string, unknown>) {
+  const paths = new Map<string, { id: string; mime: string }>();
+  for (const id of usedImageIds(items)) {
+    const mime = media[id];
+    if (typeof mime !== 'string' || !Object.hasOwn(imageTypes, mime)) throw broken();
+    paths.set(`assets/${id}.${imageTypes[mime]}`, { id, mime });
+  }
+  const assets: Record<string, Asset> = {};
+  if (!paths.size) return assets;
+  let total = 0;
+  const entries = readEntries(raw, ({ name, originalSize }) => {
+    if (!paths.has(name)) return false;
+    total += originalSize;
+    if (originalSize > MAX_IMAGE || total > MAX_ASSETS) throw broken();
+    return true;
+  });
+  for (const [path, { id, mime }] of paths) {
+    const bytes = entries[path];
+    if (!bytes || !validImage(bytes, mime)) throw broken();
+    assets[id] = { mime, bytes: bytes as Uint8Array<ArrayBuffer> };
+  }
+  return assets;
+}
+
+export function unpack(raw: Uint8Array): BoardDocument {
+  if (raw.length > MAX_ARCHIVE) throw new Error('O arquivo excede 128 MiB.');
+  if (raw.length < 22) throw broken();
+  const { board, camera, media } = readManifest(raw);
+  return { board: { ...board, assets: readAssets(raw, board.items, media) }, camera };
 }

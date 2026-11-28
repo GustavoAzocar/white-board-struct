@@ -1,5 +1,6 @@
 """Validação de ponta a ponta do editor. Requer a versão web compilada e Playwright."""
 import base64
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -191,6 +192,70 @@ def check_workspace_switching(browser, url):
     context.close()
 
 
+def check_legacy_board(browser, url, output):
+    fixture = ROOT / "tests" / "fixtures" / "whiteboardstruct-0.1.0.wbs"
+    with ZipFile(fixture) as package:
+        original = json.loads(package.read("board.json"))
+        image = package.read("assets/esquema.png")
+    future = BytesIO()
+    with ZipFile(future, "w") as package:
+        package.writestr("board.json", json.dumps({"format": "WhiteboardStruct", "version": 72}))
+
+    with browser.new_context(accept_downloads=True) as first:
+        page = first.new_page()
+        editor_on(page, url)
+        picker = page.get_by_label("Abrir arquivo de quadro")
+        picker.set_input_files(str(fixture))
+        title = page.get_by_label("Título do quadro")
+        expect(title).to_have_value(original["board"]["title"])
+        revised = "Revisão da turma B"
+        title.fill(revised)
+        title.press("Enter")
+        for data, message in [(future.getvalue(), "v72"), (fixture.read_bytes()[:-1], "incompleto")]:
+            picker.set_input_files({"name": "outro.wbs", "mimeType": "application/zip", "buffer": data})
+            expect(page.get_by_role("status")).to_contain_text(message)
+            expect(title).to_have_value(revised)
+            expect(page.get_by_role("dialog")).to_have_count(0)
+            expect(page.locator("[data-item]")).to_have_count(7)
+            expect(page.get_by_label("Restaurar zoom de 100%")).to_have_text("125%")
+        picker.set_input_files(str(fixture))
+        button(page, "Continuar editando").click()
+        expect(title).to_have_value(revised)
+        picker.set_input_files(str(fixture))
+        button(page, "Salvar e abrir").click()
+        expect(title).to_have_value(original["board"]["title"])
+        button(page, "Voltar para Meus quadros").click()
+        button(page, "Descartar").click()
+        card = page.locator(".board-card").filter(has_text=revised)
+        expect(card.locator("img")).to_be_visible()
+        card.click()
+        with page.expect_download() as download:
+            button(page, "Exportar").click()
+        transferred = output / "revisao-portatil.wbs"
+        download.value.save_as(transferred)
+    with ZipFile(transferred) as package:
+        assert package.testzip() is None
+        assert package.namelist().count("assets/esquema.png") == 1
+        assert package.read("assets/esquema.png") == image
+        assert json.loads(package.read("board.json")) == {
+            **original, "board": {**original["board"], "title": revised},
+        }
+
+    with browser.new_context() as other:
+        page = other.new_page()
+        editor_on(page, url)
+        for _ in range(2):
+            page.get_by_label("Abrir arquivo de quadro").set_input_files(str(transferred))
+            expect(page.get_by_label("Título do quadro")).to_have_value(revised)
+            expect(page.locator('[data-kind="image"] image')).to_have_count(2)
+            expect(page.get_by_label("Ativar ou desativar grade")).to_have_attribute("aria-pressed", "false")
+            expect(page.get_by_label("Restaurar zoom de 100%")).to_have_text("125%")
+            button(page, "Salvar").click()
+            expect(page.get_by_text("Salvo na pasta", exact=True)).to_be_visible()
+            button(page, "Voltar para Meus quadros").click()
+        expect(page.locator(".board-card").filter(has_text=revised)).to_have_count(2)
+
+
 
 def check_touch_viewport(browser, url):
     context = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True)
@@ -237,6 +302,7 @@ def main():
         with sync_playwright() as pw, tempfile.TemporaryDirectory() as tmp:
             browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH") or None, args=["--no-sandbox", "--disable-dev-shm-usage"])
             run(browser, url, Path(tmp))
+            check_legacy_board(browser, url, Path(tmp))
             check_workspace_switching(browser, url)
             check_touch_viewport(browser, url)
             browser.close()

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
-import { X } from 'lucide-react';
+import { FolderOpen, Upload, X } from 'lucide-react';
 
 export function Mark() {
   return <img className="mark" src="/marca.svg" width="37" height="37" alt="" />;
@@ -32,6 +32,43 @@ export function IconButton({
     >
       {children}
     </button>
+  );
+}
+export function OpenFileButton({
+  onFile,
+  compact = false,
+  disabled = false,
+}: {
+  onFile: (file: File) => void;
+  compact?: boolean;
+  disabled?: boolean;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const choose = () => input.current?.click();
+  return (
+    <>
+      {compact ? (
+        <IconButton label="Abrir arquivo" onClick={choose} disabled={disabled}>
+          <FolderOpen size={18} />
+        </IconButton>
+      ) : (
+        <button className="btn outline" onClick={choose} disabled={disabled}>
+          <Upload size={17} /> Abrir arquivo
+        </button>
+      )}
+      <input
+        ref={input}
+        type="file"
+        accept=".wbs,application/zip"
+        hidden
+        aria-label="Abrir arquivo de quadro"
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) onFile(file);
+        }}
+      />
+    </>
   );
 }
 export function Modal({

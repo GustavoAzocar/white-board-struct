@@ -34,6 +34,24 @@ A extensão **.wbs** identifica um pacote ZIP versionado. O arquivo `board.json`
 
 O pacote inclui os elementos fora da região visível e preserva o zoom escolhido no momento da gravação. No desktop, a gravação usa um arquivo temporário na mesma pasta. Se o arquivo tiver sido alterado externamente desde a abertura, o editor oferece a exportação da versão em uso.
 
+Também é possível usar **Abrir arquivo** com uma aula em andamento. O editor valida o arquivo escolhido antes de oferecer a troca. Se a aula atual tiver alterações, você pode continuar editando, salvá-la ou descartá-la. Cada importação pode ser salva como uma cópia independente na biblioteca, com os mesmos IDs internos do documento de origem.
+
+### Contrato do formato .wbs
+
+O formato de gravação é **v1**, o mesmo da versão 0.1.0 do aplicativo. O número em `board.json` identifica a estrutura dos dados e evolui independentemente da versão do aplicativo.
+
+| Entrada do ZIP | Contrato da v1 |
+| --- | --- |
+| `card.json` | Primeiro registro, gravado sem compressão. Contém `title`, `count` e uma `preview` opcional em data URL. A biblioteca lê no máximo os primeiros 64 KiB. Um cartão ausente ou ilegível permite listar a aula pelo nome do arquivo. |
+| `board.json` | JSON UTF-8 com `format` igual a `WhiteboardStruct`, `version` igual a `1`, `board` e `camera`. O quadro contém `id`, `title`, `created`, `grid`, `items` em ordem de desenho e `assets`, que associa cada ID de mídia ao tipo MIME. |
+| `assets/<id>.<ext>` | Uma entrada por mídia usada. Dois objetos de imagem podem referenciar os mesmos bytes pelo campo `asset`. As extensões são `png`, `jpg`, `webp` e `gif`. |
+
+O leitor v1 aceita a ausência da grade (ligada), da câmera (centro em 0, 0 e zoom de 100%) e do catálogo de mídias (vazio). Uma referência de imagem exige a mídia correspondente. Arestas guardam os IDs das duas formas em `from` e `to`. IDs repetidos, relações sem destino ou valores inválidos impedem a abertura.
+
+Um campo opcional pode permanecer na v1 quando tiver um valor padrão e puder ser ignorado por um leitor anterior sem perder conteúdo da aula. Um novo tipo de objeto, uma mudança de significado ou um vínculo que um leitor anterior perderia exige uma nova versão. Ao introduzi-la, mantenha o normalizador da versão anterior e teste a migração com os arquivos históricos. O leitor verifica a versão antes de carregar as imagens.
+
+A amostra de regressão foi gravada por `pack` e `thumbnail` do commit `22cbae2` da v0.1.0. Ela contém texto acentuado, um traço em coordenadas negativas, duas formas ligadas e duas figuras que compartilham uma imagem. [Abrir a amostra da v0.1.0](tests/fixtures/whiteboardstruct-0.1.0.wbs)
+
 ## Executar
 
 Use Node.js 22.13 ou superior. Para o desktop, instale também Rust estável e os [pré-requisitos do Tauri para seu sistema](https://v2.tauri.app/start/prerequisites/).
