@@ -19,7 +19,11 @@ Cada traço, arraste, passagem da borracha ou edição de texto concluída ocupa
 
 Escolha **Mapa mental** (G), clique onde deseja posicionar o tema central e dê um nome a ele. Selecione um tópico e clique em **Adicionar ramo** para criar um filho. A ordem de criação organiza os irmãos de cima para baixo.
 
-Use **Renomear tópico**, Enter com a seleção no quadro ou um duplo clique sobre o tópico para mudar seu nome. Arraste qualquer tópico com a ferramenta Selecionar para mover o mapa inteiro. Criar, renomear e mover são ações de **Desfazer**. **Salvar** e **Exportar** incluem todo o mapa no arquivo `.wbs`.
+Com o foco em um tópico, use **Tab** para criar um filho, **Enter** para inserir um irmão abaixo e **Shift+Enter** para inserir acima. Na raiz, os comandos de irmão criam um ramo no primeiro nível. As setas percorrem os tópicos pela posição no quadro. **Esc** volta à ferramenta Selecionar e **Shift+Tab** volta ao controle anterior.
+
+Use **Renomear tópico**, **F2** ou um duplo clique para editar o nome. No campo de título, **Enter** confirma, **Shift+Enter** quebra a linha e **Esc** cancela. Os comandos de criação e renomeação também ficam na barra do tópico selecionado para mouse ou toque.
+
+Arraste qualquer tópico com a ferramenta Selecionar para mover o mapa inteiro. Criar, renomear e mover são ações de **Desfazer**. **Salvar** e **Exportar** incluem todo o mapa no arquivo `.wbs`.
 
 ### Recuperar uma aula interrompida
 

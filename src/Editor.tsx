@@ -34,7 +34,10 @@ import type { LucideIcon } from 'lucide-react';
 import { DesktopOpen } from './DesktopOpen';
 import { BoardCanvas } from './BoardCanvas';
 import type { Brush, CanvasActions } from './BoardCanvas';
-import { appendMindMapTopic, colors, createMindMap, MAX_MIND_MAP_LABEL, MAX_MIND_MAP_TOPICS, removeItems, renameMindMapTopic, uid } from './model';
+import {
+  appendMindMapTopic, colors, createMindMap, findDirectionalMindMapTopic, insertMindMapSibling,
+  isMindMapDirection, MAX_MIND_MAP_LABEL, MAX_MIND_MAP_TOPICS, removeItems, renameMindMapTopic, uid,
+} from './model';
 import type { Board, Camera, MindMap, Point, ShapeKind, Tool } from './model';
 import { createHistory, hasUnsavedContent, markSaved, record, step } from './history';
 import type { BoardHistory } from './history';
@@ -51,9 +54,17 @@ import { IconButton, Mark, Modal, OpenFileButton, errorMessage } from './ui';
 
 type Destination = 'library' | 'close' | OpenBoard;
 type FileOperation = 'read' | 'write' | 'leave' | null;
+type TopicCommand = 'append' | 'above' | 'below' | 'rename';
 type TopicPrompt =
   | { kind: 'create'; at: Point }
-  | { kind: 'append' | 'rename'; mapId: string; topicId: string; label: string };
+  | { kind: TopicCommand; mapId: string; topicId: string; label: string };
+const topicTitles = {
+  create: 'Criar mapa mental',
+  append: 'Adicionar ramo',
+  above: 'Criar irmão acima',
+  below: 'Criar irmão abaixo',
+  rename: 'Renomear tópico',
+};
 
 function TopicDialog({ prompt, onClose, onConfirm }: {
   prompt: TopicPrompt;
@@ -61,13 +72,12 @@ function TopicDialog({ prompt, onClose, onConfirm }: {
   onConfirm: (label: string) => void;
 }) {
   const [label, setLabel] = useState(prompt.kind === 'rename' ? prompt.label : '');
-  const field = useRef<HTMLInputElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     field.current?.focus();
     field.current?.select();
   }, []);
-  const title = prompt.kind === 'create' ? 'Criar mapa mental'
-    : prompt.kind === 'append' ? 'Adicionar ramo' : 'Renomear tópico';
+  const title = topicTitles[prompt.kind];
   return (
     <Modal title={title} onClose={onClose}>
       <form
@@ -79,14 +89,23 @@ function TopicDialog({ prompt, onClose, onConfirm }: {
       >
         <label htmlFor="mind-map-topic-name">Nome do tópico</label>
         {prompt.kind === 'append' && <p>Ramo de {prompt.label}</p>}
+        {(prompt.kind === 'above' || prompt.kind === 'below') && <p>
+          {prompt.kind === 'above' ? 'Acima de' : 'Abaixo de'} {prompt.label}
+        </p>}
         <div>
-          <input
+          <textarea
             id="mind-map-topic-name"
             ref={field}
             value={label}
+            rows={3}
             maxLength={MAX_MIND_MAP_LABEL}
             required
             onChange={(e) => setLabel(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return;
+              e.preventDefault();
+              if (!e.repeat && label.trim()) e.currentTarget.form?.requestSubmit();
+            }}
           />
         </div>
         <footer className="modal-buttons">
@@ -168,6 +187,14 @@ export function Editor({
     input = useRef<HTMLInputElement>(null),
     imageInput = useRef<HTMLInputElement>(null);
   const canvas = useRef<CanvasActions>(null);
+  const selectTool = useRef<HTMLButtonElement>(null);
+  const requestedTopicFocus = useRef<{ mapId: string; topicId: string } | null>(null);
+  useEffect(() => {
+    const focus = requestedTopicFocus.current;
+    if (topicPrompt || !focus) return;
+    requestedTopicFocus.current = null;
+    canvas.current?.focusTopic(focus.mapId, focus.topicId);
+  }, [board, topicPrompt]);
   const [canvasPending, setCanvasPending] = useState(false);
   const [draftStatus, setDraftStatus] = useState<DraftStatus>(
     initial.recovery ? { kind: 'saved', time: initial.recovery.updatedAt } : { kind: 'idle' },
@@ -234,9 +261,15 @@ export function Editor({
     canvas.current?.cancel();
     const next = step(latest.current, forward ? 'redo' : 'undo');
     if (next === latest.current) return;
+    const topicHadFocus = document.activeElement?.hasAttribute('data-topic');
     update(next);
     setTitle(next.present.title);
-    select(null);
+    const map = next.present.items.find((item) => item.id === selected);
+    if (map?.kind === 'mind-map') {
+      const requested = map.topics.find((entry) => entry.id === selectedTopic)?.id ?? map.rootId;
+      if (topicHadFocus) requestedTopicFocus.current = { mapId: map.id, topicId: requested };
+      selectItem(map.id, requested);
+    } else selectItem(null);
   }
   function activate(next: Tool | 'image') {
     canvas.current?.finish();
@@ -251,9 +284,17 @@ export function Editor({
     select(id);
     setSelectedTopic(topicId);
   }
-  function promptTopic(map: MindMap, topicId: string, kind: 'append' | 'rename') {
-    const parent = map.topics.find((topic) => topic.id === topicId);
-    if (parent) setTopicPrompt({ kind, mapId: map.id, topicId, label: parent.label });
+  function promptTopic(map: MindMap, topicId: string, command: TopicCommand) {
+    const reference = map.topics.find((topic) => topic.id === topicId);
+    if (!reference || (command !== 'rename' && map.topics.length >= MAX_MIND_MAP_TOPICS)) return;
+    const kind = reference.parentId === null && command !== 'rename' ? 'append' : command;
+    setTopicPrompt({ kind, mapId: map.id, topicId, label: reference.label });
+  }
+  function closeTopicPrompt() {
+    if (topicPrompt && topicPrompt.kind !== 'create') {
+      requestedTopicFocus.current = { mapId: topicPrompt.mapId, topicId: topicPrompt.topicId };
+    }
+    setTopicPrompt(null);
   }
   function confirmTopic(label: string) {
     if (!topicPrompt) return;
@@ -262,16 +303,21 @@ export function Editor({
       const map = createMindMap(topicPrompt.at, label);
       change({ ...b, items: [...b.items, map] });
       selectItem(map.id, map.rootId);
+      requestedTopicFocus.current = { mapId: map.id, topicId: map.rootId };
       setTool('select');
     } else {
-      const map = b.items.find((item) => item.id === topicPrompt.mapId);
-      if (map?.kind !== 'mind-map') return setTopicPrompt(null);
-      const topicId = topicPrompt.kind === 'append' ? uid() : topicPrompt.topicId;
-      const next = topicPrompt.kind === 'append'
-        ? appendMindMapTopic(map, { id: topicId, parentId: topicPrompt.topicId, label })
-        : renameMindMapTopic(map, topicId, label);
+      const { kind, mapId, topicId: referenceId } = topicPrompt;
+      const map = b.items.find((item) => item.id === mapId);
+      if (map?.kind !== 'mind-map') return closeTopicPrompt();
+      const topicId = kind === 'rename' ? referenceId : uid();
+      let next: MindMap;
+      if (kind === 'rename') next = renameMindMapTopic(map, topicId, label);
+      else if (kind === 'append') next = appendMindMapTopic(map, { id: topicId, parentId: referenceId, label });
+      else next = insertMindMapSibling(map, referenceId, { id: topicId, label }, kind);
       if (next !== map) change({ ...b, items: b.items.map((item) => item.id === map.id ? next : item) });
-      selectItem(map.id, next === map ? topicPrompt.topicId : topicId);
+      const focusId = next === map ? referenceId : topicId;
+      selectItem(map.id, focusId);
+      requestedTopicFocus.current = { mapId: map.id, topicId: focusId };
     }
     setTopicPrompt(null);
   }
@@ -483,6 +529,7 @@ export function Editor({
       const target = e.target instanceof Element ? e.target : null,
         editing = !!target?.closest('input,textarea,select,[contenteditable=true]'),
         cmd = e.ctrlKey || e.metaKey;
+      const focusedTopic = topic && target?.getAttribute('data-topic') === topic.id ? topic : undefined;
       if (cmd && e.key.toLowerCase() === 's') {
         e.preventDefault();
         void persist(e.shiftKey ? 'export' : 'save');
@@ -493,8 +540,12 @@ export function Editor({
         canvas.current?.cancel();
         if (present) presentation(false);
         else {
-          select(null);
+          selectItem(null);
           setTool('select');
+          if (focusedTopic) {
+            e.preventDefault();
+            selectTool.current?.focus();
+          }
         }
         return;
       }
@@ -508,6 +559,23 @@ export function Editor({
         return;
       }
       if (cmd || e.altKey) return;
+      if (item?.kind === 'mind-map' && focusedTopic) {
+        if (isMindMapDirection(e.key) && !e.shiftKey) {
+          e.preventDefault();
+          const next = findDirectionalMindMapTopic(item, focusedTopic.id, e.key);
+          if (next) canvas.current?.focusTopic(item.id, next);
+          return;
+        }
+        if ((e.key === 'Tab' && !e.shiftKey) || e.key === 'Enter' || e.key === 'F2') {
+          e.preventDefault();
+          if (e.repeat) return;
+          const command = e.key === 'Tab' ? 'append'
+            : e.key === 'F2' ? 'rename'
+            : e.shiftKey ? 'above' : 'below';
+          promptTopic(item, focusedTopic.id, command);
+          return;
+        }
+      }
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
         eraseSelected();
@@ -709,6 +777,7 @@ export function Editor({
                   className={(index === 2 || index === 5 ? 'rail-divider ' : '') + 'rail-slot'}
                 >
                   <button
+                    ref={id === 'select' ? selectTool : undefined}
                     className={
                       'rail-button ' +
                       (id === tool || (id === 'shape' && tool === 'connect') ? 'active' : '')
@@ -816,7 +885,7 @@ export function Editor({
                   </label>
                 )}
                 {tool === 'select' && item?.kind === 'mind-map' && topic && (
-                  <div className="shape-choices">
+                  <div className="shape-choices topic-choices" role="group" aria-label="Ações do tópico">
                     <button
                       type="button"
                       onClick={() => promptTopic(item, topic.id, 'append')}
@@ -825,6 +894,20 @@ export function Editor({
                     >
                       <Plus size={16} />
                       Adicionar ramo
+                    </button>
+                    <button
+                      type="button" title="Criar irmão acima (Shift+Enter)"
+                      disabled={item.topics.length >= MAX_MIND_MAP_TOPICS}
+                      onClick={() => promptTopic(item, topic.id, 'above')}
+                    >
+                      Irmão acima
+                    </button>
+                    <button
+                      type="button" title="Criar irmão abaixo (Enter)"
+                      disabled={item.topics.length >= MAX_MIND_MAP_TOPICS}
+                      onClick={() => promptTopic(item, topic.id, 'below')}
+                    >
+                      Irmão abaixo
                     </button>
                     <button type="button" onClick={() => promptTopic(item, topic.id, 'rename')}>
                       <PenLine size={16} />
@@ -848,7 +931,7 @@ export function Editor({
             )}
             <div className="canvas-note">
               <span className="active-tool">{activeName}</span>
-              <span>{hints[tool]}</span>
+              <span>{tool === 'select' && topic ? 'Tab cria filho · Enter cria irmão · F2 renomeia · Esc sai do mapa' : hints[tool]}</span>
             </div>
           </>
         )}
@@ -949,7 +1032,7 @@ export function Editor({
         </Modal>
       )}
       {topicPrompt && (
-        <TopicDialog prompt={topicPrompt} onClose={() => setTopicPrompt(null)} onConfirm={confirmTopic} />
+        <TopicDialog prompt={topicPrompt} onClose={closeTopicPrompt} onConfirm={confirmTopic} />
       )}
       {conflict && (
         <FileConflictDialog conflict={conflict} filename={entry?.name} name={copyName} setName={setCopyName}

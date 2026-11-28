@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Asset, Board, Figure, Item, MindMap, Point } from './model';
-import { contentBounds, edges, labelLines, layoutMindMap, pathData, textWidth } from './model';
+import { contentBounds, edges, labelLines, layoutMindMap, mindMapChildren, pathData, textWidth } from './model';
 import { imageTypes, MAX_IMAGE, validImage } from './archive';
 
 function useImages(assets: Board['assets']) {
@@ -62,27 +62,41 @@ function topicLines(label: string, width: number) {
 const topicBaseline = (height: number, lines: number, n: number) =>
   height / 2 + (n - (lines - 1) / 2) * topicLineHeight + 5;
 
-function MindMapGlyph({ map, activeTopic }: { map: MindMap; activeTopic?: string }) {
+function MindMapGlyph({ map, activeTopic, interactive }: {
+  map: MindMap; activeTopic?: string; interactive?: boolean;
+}) {
   const { nodes, links } = layoutMindMap(map);
+  const children = mindMapChildren(map);
   return (
-    <g data-item={map.id} data-kind="mind-map" transform={`translate(${map.x} ${map.y})`}>
+    <g
+      data-item={map.id} data-kind="mind-map" transform={`translate(${map.x} ${map.y})`}
+      role={interactive ? 'tree' : undefined}
+      aria-label={interactive ? `Mapa mental: ${nodes[0].topic.label}` : undefined}
+      aria-describedby={interactive ? 'mind-map-keyboard-help' : undefined}
+    >
       {links.map(({ id, path }) => (
         <g key={id} fill="none">
           <path d={path} stroke="transparent" strokeWidth="14" />
           <path d={path} stroke={mapLink} strokeWidth="2.5" />
         </g>
       ))}
-      {nodes.map(({ topic, x, y, w, h }) => {
+      {nodes.map(({ topic, x, y, w, h, level }) => {
         const root = topic.id === map.rootId, active = topic.id === activeTopic;
         const lines = topicLines(topic.label, w);
+        const siblings = topic.parentId === null ? undefined : children.get(topic.parentId);
         return (
           <g
             key={topic.id}
             data-topic={topic.id}
             data-topic-active={active || undefined}
             transform={`translate(${x} ${y})`}
-            role="img"
+            role={interactive ? 'treeitem' : 'img'}
             aria-label={topic.label}
+            tabIndex={interactive ? (topic.id === (activeTopic ?? map.rootId) ? 0 : -1) : undefined}
+            aria-level={interactive ? level : undefined}
+            aria-selected={interactive ? active : undefined}
+            aria-posinset={interactive ? (siblings?.indexOf(topic) ?? 0) + 1 : undefined}
+            aria-setsize={interactive ? siblings?.length ?? 1 : undefined}
           >
             <title>{topic.label}</title>
             <rect
@@ -117,10 +131,10 @@ function arrow(a: Point, b: Point) {
     right: { x: b.x - size * Math.cos(theta + 0.44), y: b.y - size * Math.sin(theta + 0.44) },
   };
 }
-const Glyph = memo(function Glyph({ i, line, url, activeTopic }: {
-  i: Item; line?: [Point, Point]; url?: string; activeTopic?: string;
+const Glyph = memo(function Glyph({ i, line, url, activeTopic, interactive }: {
+  i: Item; line?: [Point, Point]; url?: string; activeTopic?: string; interactive?: boolean;
 }) {
-  if (i.kind === 'mind-map') return <MindMapGlyph map={i} activeTopic={activeTopic} />;
+  if (i.kind === 'mind-map') return <MindMapGlyph map={i} activeTopic={activeTopic} interactive={interactive} />;
   if (i.kind === 'edge') {
     if (!line) return null;
     const [a, b] = line,
@@ -204,9 +218,10 @@ const Glyph = memo(function Glyph({ i, line, url, activeTopic }: {
     </g>
   );
 });
-export function Scene({ board, focusedTopic }: {
+export function Scene({ board, focusedTopic, interactive }: {
   board: Board;
   focusedTopic?: { mapId: string; topicId: string };
+  interactive: boolean;
 }) {
   const urls = useImages(board.assets),
     lines = edges(board);
@@ -225,6 +240,7 @@ export function Scene({ board, focusedTopic }: {
             i={i}
             url={i.kind === 'image' ? urls[i.asset] : undefined}
             activeTopic={focusedTopic?.mapId === i.id ? focusedTopic.topicId : undefined}
+            interactive={interactive}
           />
         ))}
     </>

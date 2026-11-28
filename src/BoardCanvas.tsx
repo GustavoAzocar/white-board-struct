@@ -21,6 +21,7 @@ export type CanvasActions = {
   zoom(factor: number): void;
   images(files: File[]): Promise<void>;
   edit(): void;
+  focusTopic(mapId: string, topicId: string): void;
 };
 type Props = {
   board: Board;
@@ -188,6 +189,22 @@ export function BoardCanvas(p: Props) {
     finishGesture();
     finishEdit();
   }
+  function focusTopic(mapId: string, topicId: string, reveal = true) {
+    const target = area.current?.querySelector<SVGGElement>(
+      `[data-item="${CSS.escape(mapId)}"] [data-topic="${CSS.escape(topicId)}"]`,
+    );
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    if (!reveal || !host.current) return;
+    const frame = host.current.getBoundingClientRect(), box = target.getBoundingClientRect();
+    const x = box.left + box.width / 2, y = box.top + box.height / 2;
+    const dx = x < frame.left + 24 || x > frame.right - 24 ? x - frame.left - frame.width / 2 : 0;
+    const dy = y < frame.top + 24 || y > frame.bottom - 24 ? y - frame.top - frame.height / 2 : 0;
+    if (dx || dy) {
+      const cam = camera.current;
+      setCamera({ ...cam, x: cam.x + dx / cam.zoom, y: cam.y + dy / cam.zoom });
+    }
+  }
   async function insertImages(files: File[], point?: Point) {
     if (!files.length || p.present) return;
     finish();
@@ -239,6 +256,7 @@ export function BoardCanvas(p: Props) {
     fit: () => setCamera(fit(p.current().items, view)),
     zoom: (factor) => setCamera(zoomAt(camera.current, factor, { x: view.w / 2, y: view.h / 2 }, view)),
     images: (files) => insertImages(files),
+    focusTopic,
     edit() {
       const i = p.current().items.find((i) => i.id === p.selected);
       if (i?.kind === 'text' || i?.kind === 'shape') begin(i);
@@ -401,6 +419,7 @@ export function BoardCanvas(p: Props) {
         ? node.closest('[data-topic]')?.getAttribute('data-topic') ?? item.rootId
         : undefined;
       p.select(id, topicId);
+      if (id && topicId) focusTopic(id, topicId, false);
       if (item && item.kind !== 'edge')
         gesture.current = { type: 'move', id: e.pointerId, start: w, original: item, item };
       else if (!id) {
@@ -569,6 +588,10 @@ export function BoardCanvas(p: Props) {
         }
       }}
     >
+      <span id="mind-map-keyboard-help" className="visually-hidden">
+        Setas percorrem tópicos. Tab cria um filho. Enter cria um irmão, e Shift mais Enter cria acima.
+        F2 renomeia o tópico. Escape volta às ferramentas.
+      </span>
       <svg
         ref={area}
         data-testid="canvas"
@@ -576,6 +599,15 @@ export function BoardCanvas(p: Props) {
         role="application"
         aria-label="Quadro branco infinito"
         tabIndex={0}
+        onFocus={(e) => {
+          if (p.present || !(e.target instanceof SVGElement)) return;
+          const topicId = e.target.getAttribute('data-topic');
+          const mapId = e.target.closest('[data-kind="mind-map"]')?.getAttribute('data-item');
+          if (topicId && mapId) {
+            p.select(mapId, topicId);
+            if (p.tool !== 'select') p.setTool('select');
+          }
+        }}
         onPointerDown={pointerDown}
         onPointerMove={pointerMove}
         onPointerUp={(e) => pointerUp(e)}
@@ -616,6 +648,7 @@ export function BoardCanvas(p: Props) {
         <g transform={`translate(${tx} ${ty}) scale(${z})`}>
           <Scene
             board={shown}
+            interactive={!p.present}
             focusedTopic={
               !p.present && p.tool === 'select' && p.selected && p.topicId
                 ? { mapId: p.selected, topicId: p.topicId }

@@ -15,7 +15,7 @@ from playwright.sync_api import expect, sync_playwright
 from clipboard_smoke import check_selection_clipboard
 from activation_smoke import check_activation_queue
 from conflicts_smoke import check_file_conflicts, check_folder_conflicts
-from mind_map_smoke import check_mind_map
+from mind_map_smoke import check_mind_map, check_mind_map_keyboard, check_mind_map_touch
 from recovery_smoke import check_recovery, check_recovery_folders
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -475,6 +475,8 @@ def main():
             check_recovery_folders(browser, url, ROOT / "tests" / "fixtures" / "whiteboardstruct-0.1.0.wbs")
             check_legacy_board(browser, url, Path(tmp))
             check_mind_map(browser, url, Path(tmp))
+            check_mind_map_keyboard(browser, url, Path(tmp))
+            check_mind_map_touch(browser, url)
             check_workspace_switching(browser, url)
             check_activation_queue(browser, url, ROOT / "tests" / "fixtures" / "whiteboardstruct-0.1.0.wbs")
             check_file_conflicts(browser, url)
