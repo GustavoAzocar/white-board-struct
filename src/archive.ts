@@ -69,7 +69,7 @@ export function validImage(bytes: Uint8Array, mime: string) {
     String.fromCharCode(...bytes.subarray(8, 12)) === 'WEBP'
   );
 }
-export function filename(title: string, documentId: string) {
+export function fileStem(title: string) {
   let stem =
     title
       .trim()
@@ -77,8 +77,13 @@ export function filename(title: string, documentId: string) {
       .replace(/\s+/g, ' ')
       .replace(/[. ]+$/, '') || 'Quadro';
   stem = Array.from(stem).slice(0, 70).join('');
+  const encoder = new TextEncoder();
+  while (encoder.encode(stem).length > 220) stem = Array.from(stem).slice(0, -1).join('');
   if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(stem)) stem = 'Quadro ' + stem;
-  return `${stem} - ${documentId.slice(0, 8)}${EXT}`;
+  return stem;
+}
+export function filename(title: string, documentId: string) {
+  return `${fileStem(title)} - ${documentId.slice(0, 8)}${EXT}`;
 }
 export function cardFromPrefix(bytes: Uint8Array): Card | undefined {
   try {

@@ -16,7 +16,6 @@ import {
   Type,
 } from 'lucide-react';
 import { blank, initialCamera, lesson } from './model';
-import { MAX_ARCHIVE, unpack } from './archive';
 import { canPick, importPackage, listCards, native, openWorkspace, workspaceOptions } from './storage';
 import type { Entry, LibraryEntry, Mode, OpenBoard, Workspace } from './storage';
 import { Brand, IconButton, OpenFileButton, errorMessage } from './ui';
@@ -334,8 +333,7 @@ export function Library({
       if (from instanceof File) {
         next = await importPackage(from);
       } else {
-        if (from.size > MAX_ARCHIVE) throw new Error('O arquivo excede 128 MiB.');
-        next = { ...unpack(await space.read(from.name)), entry: from };
+        next = await space.load(from.name);
       }
       if (!opening.current) return;
       onBoard(next);
@@ -422,6 +420,7 @@ export function Library({
                     </div>
                     <div className="card-info">
                       <h3>{f.card?.title || f.name}</h3>
+                      {f.card && <small className="card-filename">{f.name}</small>}
                       <small>
                         {new Intl.DateTimeFormat('pt-BR', {
                           dateStyle: 'short',

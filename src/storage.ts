@@ -3,6 +3,7 @@ import type { Card } from './archive.ts';
 import { uid } from './model.ts';
 import type { BoardDocument } from './model.ts';
 import type { DraftMeta, DraftStore } from './recovery.ts';
+import { FileProblem, nativeFileError } from './file-conflicts.ts';
 
 export type Entry = { name: string; modified: number; size: number; revision: string };
 export type OpenBoard = BoardDocument & {
@@ -14,12 +15,15 @@ export type Workspace = {
   label: string;
   drafts: DraftStore;
   entries(): Promise<Entry[]>;
+  load(name: string): Promise<OpenBoard>;
   read(name: string, prefix?: boolean): Promise<Uint8Array<ArrayBuffer>>;
   write(name: string, bytes: Uint8Array<ArrayBuffer>, revision?: string): Promise<Entry>;
+  remember(): Promise<void>;
 };
 type FileRef = {
   getFile(): Promise<File>;
-  createWritable(): Promise<{
+  isSameEntry(other: FileRef): Promise<boolean>;
+  createWritable(options?: { mode: 'exclusive' }): Promise<{
     write(data: Blob): Promise<void>;
     close(): Promise<void>;
     abort(): Promise<void>;
@@ -30,6 +34,7 @@ type Directory = {
   kind: 'directory';
   values(): AsyncIterable<{ kind: string; name: string }>;
   getFileHandle(name: string, options?: { create: boolean }): Promise<FileRef>;
+  removeEntry(name: string): Promise<void>;
   requestPermission(arg: { mode: 'readwrite' }): Promise<string>;
   isSameEntry(other: Directory): Promise<boolean>;
 };
@@ -56,8 +61,6 @@ export type Mode = 'default' | 'recent' | 'choose';
 type BrowserRow = Entry & { data: Blob };
 type Recent = { handle?: Directory; label: string };
 const browserLabel = 'Neste navegador';
-const changed = () =>
-  new Error('O arquivo mudou desde a abertura. Exporte uma cópia para preservar suas alterações.');
 
 let database: Promise<IDBDatabase> | undefined;
 function db() {
@@ -93,7 +96,7 @@ async function transaction<T>(
     const tx = database.transaction(store, mode);
     let result: T;
     tx.oncomplete = () => resolve(result);
-    tx.onabort = () => reject(tx.error || (store === 'files' ? changed() : new Error('A gravação local foi interrompida.')));
+    tx.onabort = () => reject(tx.error || new Error('A gravação local foi interrompida.'));
     tx.onerror = () => reject(tx.error || new Error('Falha no armazenamento do navegador.'));
     action(tx.objectStore(store), (v) => {
       result = v;
@@ -161,9 +164,18 @@ const nativeDrafts: DraftStore = {
   remove: ({ id, version }) => call('remove_draft', { id, version }),
 };
 function browserLibrary(): Workspace {
+  const readRow = async (name: string) => {
+    const row = await transaction<BrowserRow | undefined>('files', 'readonly', (s, done) => {
+      const r = s.get(name);
+      r.onsuccess = () => done(r.result);
+    });
+    if (!row) throw new FileProblem('missing');
+    return row;
+  };
   return {
     id: 'browser', drafts: browserDrafts,
     label: browserLabel,
+    remember: () => remember({ label: browserLabel }),
     entries: () =>
       transaction<Entry[]>('files', 'readonly', (s, done) => {
         const entries: Entry[] = [];
@@ -178,19 +190,18 @@ function browserLibrary(): Workspace {
         };
       }),
     async read(name, prefix = false) {
-      const row = await transaction<BrowserRow | undefined>('files', 'readonly', (s, done) => {
-        const r = s.get(name);
-        r.onsuccess = () => done(r.result);
-      });
-      if (!row) throw new Error('Quadro não encontrado.');
-      return blobBytes(row.data, prefix);
+      return blobBytes((await readRow(name)).data, prefix);
     },
-    write: (name, bytes, revision) =>
-      transaction<Entry>('files', 'readwrite', (s, done) => {
+    async load(name) {
+      const { data, ...entry } = await readRow(name);
+      return { ...unpack(await blobBytes(data)), entry };
+    },
+    async write(name, bytes, revision) {
+      const result = await transaction<Entry | 'changed' | 'exists' | 'missing'>('files', 'readwrite', (s, done) => {
         const read = s.get(name);
         read.onsuccess = () => {
           if ((read.result as BrowserRow | undefined)?.revision !== revision) {
-            s.transaction.abort();
+            done(!read.result ? 'missing' : revision === undefined ? 'exists' : 'changed');
             return;
           }
           const entry = {
@@ -202,7 +213,10 @@ function browserLibrary(): Workspace {
           s.put({ ...entry, data: new Blob([bytes]) });
           done(entry);
         };
-      }),
+      });
+      if (typeof result === 'string') throw new FileProblem(result);
+      return result;
+    },
   };
 }
 function fileEntry(f: File): Entry {
@@ -212,6 +226,28 @@ function fileEntry(f: File): Entry {
     modified: f.lastModified,
     revision: `${f.lastModified}-${f.size}`,
   };
+}
+async function contentRevision(bytes: Uint8Array<ArrayBuffer>) {
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return 'sha256:' + Array.from(hash, (v) => v.toString(16).padStart(2, '0')).join('');
+}
+
+async function folderOperation<T>(dir: Directory, operation: () => Promise<T>): Promise<T> {
+  try {
+    return await operation();
+  } catch (e) {
+    if (e instanceof DOMException) {
+      if (e.name === 'NotFoundError') {
+        // The same DOM error is used for an unplugged volume and a missing child.
+        try { for await (const _ of dir.values()) break; }
+        catch { throw new FileProblem('unavailable'); }
+        throw new FileProblem('missing');
+      }
+      if (['NotAllowedError', 'SecurityError', 'NotReadableError', 'NoModificationAllowedError'].includes(e.name))
+        throw new FileProblem('unavailable');
+    }
+    throw e;
+  }
 }
 async function folderId(dir: Directory): Promise<string> {
   type Folder = { id: string; handle: Directory };
@@ -235,56 +271,95 @@ function folderLibrary(dir: Directory, id: string): Workspace {
     try {
       handle = await dir.getFileHandle(name);
     } catch (e) {
-      if (!(e instanceof DOMException) || e.name !== 'NotFoundError') throw e;
+      if (e instanceof DOMException && e.name === 'TypeMismatchError')
+        throw new FileProblem(revision === undefined ? 'exists' : 'changed');
+      if (revision !== undefined || !(e instanceof DOMException) || e.name !== 'NotFoundError') throw e;
     }
-    if ((handle ? fileEntry(await handle.getFile()).revision : undefined) !== revision) throw changed();
+    if (handle && revision === undefined) throw new FileProblem('exists');
+    const fresh = !handle;
+    const nextRevision = await contentRevision(bytes);
     handle ??= await dir.getFileHandle(name, { create: true });
-    const writer = await handle.createWritable();
+    const placeholder = fresh ? await handle.getFile() : undefined;
+    let writer: Awaited<ReturnType<FileRef['createWritable']>> | undefined;
     try {
+      writer = await handle.createWritable({ mode: 'exclusive' });
+      const current = await handle.getFile();
+      if (fresh && current.size) throw new FileProblem('exists');
+      if (revision !== undefined) {
+        if (current.size > MAX_ARCHIVE) throw new FileProblem('changed');
+        // Older recovery drafts carry the original timestamp/size revision.
+        const version = revision.startsWith('sha256:')
+          ? await contentRevision(await blobBytes(current)) : fileEntry(current).revision;
+        if (version !== revision) throw new FileProblem('changed');
+      }
       await writer.write(new Blob([bytes]));
       await writer.close();
     } catch (e) {
-      await writer.abort().catch(() => {});
+      await writer?.abort().catch(() => {});
+      if (placeholder?.size === 0) {
+        try {
+          const currentHandle = await dir.getFileHandle(name);
+          const current = await currentHandle.getFile();
+          if (await handle.isSameEntry(currentHandle) && current.size === 0 && current.lastModified === placeholder.lastModified)
+            await dir.removeEntry(name);
+        } catch { /* The folder may already be disconnected. */ }
+      }
       throw e;
     }
-    return fileEntry(await handle.getFile());
+    return { name, size: bytes.length, modified: Date.now(), revision: nextRevision };
   };
   return {
     id, drafts: browserDrafts,
     label: dir.name,
-    async entries() {
+    remember: () => remember({ label: dir.name, handle: dir }),
+    entries: () => folderOperation(dir, async () => {
       const files: Entry[] = [];
       for await (const f of dir.values())
         if (f.kind === 'file' && f.name.toLowerCase().endsWith(EXT))
           files.push(fileEntry(await (await dir.getFileHandle(f.name)).getFile()));
       return files;
-    },
-    async read(name, prefix = false) {
+    }),
+    read: (name, prefix = false) => folderOperation(dir, async () => {
       return blobBytes(await (await dir.getFileHandle(name)).getFile(), prefix);
-    },
-    write: async (name, bytes, rev) =>
+    }),
+    load: (name) => folderOperation(dir, async () => {
+      const file = await (await dir.getFileHandle(name)).getFile();
+      const bytes = await blobBytes(file);
+      return { ...unpack(bytes), entry: { ...fileEntry(file), revision: await contentRevision(bytes) } };
+    }),
+    write: (name, bytes, rev) => folderOperation(dir, async () =>
       navigator.locks
         ? navigator.locks.request('whiteboardstruct:' + dir.name + ':' + name, () =>
             save(name, bytes, rev),
           )
-        : save(name, bytes, rev),
+        : save(name, bytes, rev)),
   };
 }
 export async function workspaceOptions(): Promise<{ default: string; recent?: string | null }> {
   if (native()) return call('workspace_options');
   return { default: browserLabel, recent: (await recent())?.label };
 }
-export async function openWorkspace(mode: Mode): Promise<Workspace | undefined> {
+export async function openWorkspace(mode: Mode, deferRemember = false): Promise<Workspace | undefined> {
   if (native()) {
-    const folder = await call<{ label: string; id: string } | null>('open_workspace', { mode });
+    const folder = await call<{ label: string; id: string } | null>('open_workspace', { mode, deferRemember });
+    const fileCall = <T>(command: string, args?: unknown, headers?: Record<string, string>) =>
+      call<T>(command, args, headers).catch((e) => { throw nativeFileError(e); });
     if (folder)
       return {
         ...folder, drafts: nativeDrafts,
-        entries: () => call<Entry[]>('list_boards'),
+        remember: () => call('remember_workspace', { workspace: folder.id }),
+        entries: () => fileCall<Entry[]>('list_boards', { workspace: folder.id }),
         read: async (name, prefix = false) =>
-          new Uint8Array(await call<ArrayBuffer>('read_board', { name, prefix })),
+          new Uint8Array(await fileCall<ArrayBuffer>('read_board', { name, prefix, workspace: folder.id })),
+        async load(name) {
+          const raw = await fileCall<ArrayBuffer>('load_board', { name, workspace: folder.id });
+          const len = new DataView(raw).getUint32(0, true);
+          const entry: Entry = JSON.parse(new TextDecoder().decode(new Uint8Array(raw, 4, len)));
+          return { ...unpack(new Uint8Array(raw, 4 + len)), entry };
+        },
         write: (name, bytes, rev) =>
-          call<Entry>('write_board', bytes, {
+          fileCall<Entry>('write_board', bytes, {
+            'x-board-workspace': encodeURIComponent(folder.id),
             'x-board-name': encodeURIComponent(name),
             'x-board-revision': rev ?? 'new',
           }),
@@ -311,7 +386,7 @@ export async function openWorkspace(mode: Mode): Promise<Workspace | undefined> 
       throw new Error('Acesso à pasta não concedido.');
   }
   const library = handle ? folderLibrary(handle, await folderId(handle)) : browserLibrary();
-  await remember({ label: library.label, handle });
+  if (!deferRemember) await library.remember();
   return library;
 }
 export async function listCards(space: Workspace): Promise<LibraryEntry[]> {

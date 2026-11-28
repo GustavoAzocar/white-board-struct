@@ -39,7 +39,10 @@ import type { BoardHistory } from './history';
 import { DraftWriter } from './recovery';
 import type { DraftStatus } from './recovery';
 import { filename, pack } from './archive';
-import { exportPackage, importPackage } from './storage';
+import { FileProblem, writeCopy } from './file-conflicts';
+import { FileConflictDialog } from './FileConflictDialog';
+import type { FileConflict } from './FileConflictDialog';
+import { exportPackage, importPackage, openWorkspace } from './storage';
 import type { OpenBoard, Workspace } from './storage';
 import { thumbnail } from './scene';
 import { IconButton, Mark, Modal, OpenFileButton, errorMessage } from './ui';
@@ -78,12 +81,14 @@ export function Editor({
   initial,
   space,
   onOpen,
+  onWorkspace,
   onBack,
   notice,
 }: {
   initial: OpenBoard;
   space: Workspace;
   onOpen: (next: OpenBoard) => void;
+  onWorkspace: (space: Workspace) => void;
   onBack: () => void;
   notice: (s: string) => void;
 }) {
@@ -104,6 +109,9 @@ export function Editor({
   const [exit, setExit] = useState<Destination | null>(null),
     [busy, setBusy] = useState<FileOperation>(null),
     lock = useRef<FileOperation>(null);
+  const [conflict, setConflict] = useState<FileConflict | null>(null);
+  const [copyName, setCopyName] = useState('');
+  const [conflictError, setConflictError] = useState('');
   const [title, setTitle] = useState(board.title),
     input = useRef<HTMLInputElement>(null),
     imageInput = useRef<HTMLInputElement>(null);
@@ -197,39 +205,102 @@ export function Editor({
       select(null);
     }
   }
-  async function persist(copy = false): Promise<boolean> {
+  function fileFailure(error: unknown, target: Workspace, operation: 'save' | 'copy') {
+    if (error instanceof FileProblem) {
+      if (!conflict) setCopyName(current().title + ' — cópia');
+      setExit(null);
+      setConflictError('');
+      setConflict({ kind: error.kind, target, operation });
+    } else if (conflict) {
+      setConflictError(errorMessage(error));
+    } else {
+      notice(errorMessage(error));
+    }
+  }
+  async function persist(mode: 'save' | 'copy' | 'export' = 'save', target = space): Promise<boolean> {
     if (lock.current) return false;
     flush();
-    const doc = current(),
-      view = cam.current,
-      old = file.current;
+    const doc = current(), view = cam.current, old = file.current;
     lock.current = 'write';
     setBusy('write');
+    setConflictError('');
     try {
       const preview = await thumbnail(doc).catch(() => undefined),
         bytes = pack(doc, view, preview);
-      if (copy) {
-        if (await exportPackage(filename(doc.title, doc.id), bytes))
-          notice('Cópia do quadro exportada.');
-        return true;
+      if (mode === 'export') {
+        const exported = await exportPackage(filename(doc.title, doc.id), bytes);
+        if (exported) notice('Cópia do quadro exportada.');
+        return exported;
       }
       const name = old?.name ?? filename(doc.title, initial.libraryId ?? doc.id);
-      const info = await space.write(name, bytes, old?.revision);
+      const info = mode === 'copy'
+        ? await writeCopy(target, copyName, bytes)
+        : await target.write(name, bytes, old?.revision);
       file.current = info;
       setEntry(info);
-      const next = markSaved(latest.current, doc);
-      update(next);
+      writer.setWorkspace(target.id);
+      update(markSaved(latest.current, doc));
+      setConflict(null);
+      let preferenceError = false;
+      if (target !== space) {
+        onWorkspace(target);
+        try { await target.remember(); } catch { preferenceError = true; }
+      }
       const recovered = await writer.flush();
       const upToDate = !hasUnsavedContent(latest.current) && !hasPendingInput();
-      notice(upToDate ? 'Quadro salvo na biblioteca.' : 'Versão salva. Há alterações mais recentes por salvar.');
+      const saved = mode === 'copy' ? `Cópia salva como ${info.name}.` : 'Quadro salvo na biblioteca.';
+      notice(saved + (preferenceError ? ' Escolha a pasta novamente na próxima abertura.' : '') +
+        (upToDate ? '' : ' Há alterações mais recentes por salvar.'));
       return upToDate && recovered;
     } catch (e) {
-      notice(errorMessage(e));
+      fileFailure(e, target, mode === 'copy' ? 'copy' : 'save');
+      if (mode !== 'export') await writer.flush();
       return false;
     } finally {
       lock.current = null;
       setBusy(null);
     }
+  }
+  async function reopenDisk() {
+    if (lock.current || !conflict || !file.current) return;
+    flush();
+    lock.current = 'read';
+    setBusy('read');
+    setConflictError('');
+    try {
+      const disk = await conflict.target.load(file.current.name);
+      const hadEdits = hasUnsavedContent(latest.current);
+      if (!await writer.flush()) {
+        setConflictError('A edição continua aberta. Tente novamente para guardar o rascunho antes de reabrir o arquivo.');
+        return;
+      }
+      onWorkspace(conflict.target);
+      onOpen(disk);
+      notice(hadEdits ? 'Versão do disco aberta. Sua edição está nos rascunhos de recuperação.' : 'Versão do disco aberta.');
+    } catch (e) {
+      fileFailure(e, conflict.target, conflict.operation);
+    } finally {
+      lock.current = null;
+      setBusy(null);
+    }
+  }
+  async function selectFolder() {
+    if (lock.current) return;
+    lock.current = 'read';
+    setBusy('read');
+    setConflictError('');
+    let chosen: Workspace | undefined;
+    try {
+      chosen = await openWorkspace('choose', true);
+    } catch (e) {
+      setConflictError(errorMessage(e));
+    } finally {
+      lock.current = null;
+      setBusy(null);
+    }
+    if (!chosen) return;
+    if (chosen.id === space.id) await persist(conflict?.operation ?? 'save', chosen);
+    else setConflict({ kind: 'destination', target: chosen, operation: 'copy' });
   }
   async function leave(where: Destination, discard = false) {
     if (lock.current) return;
@@ -284,7 +355,7 @@ export function Editor({
     window.__TAURI__?.window
       .getCurrentWindow()
       .onCloseRequested((e) => {
-        if (lock.current === 'read' || lock.current === 'leave') {
+        if (lock.current === 'read' || lock.current === 'leave' || document.querySelector('dialog[open]')) {
           e.preventDefault();
           return;
         }
@@ -325,13 +396,13 @@ export function Editor({
   }, []);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (help || exit) return;
+      if (help || exit || conflict) return;
       const target = e.target instanceof Element ? e.target : null,
         editing = !!target?.closest('input,textarea,select,[contenteditable=true]'),
         cmd = e.ctrlKey || e.metaKey;
       if (cmd && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        void persist(e.shiftKey);
+        void persist(e.shiftKey ? 'export' : 'save');
         return;
       }
       if (editing) return;
@@ -498,7 +569,7 @@ export function Editor({
               className="btn quiet export-button"
               aria-label="Exportar"
               title="Exportar quadro (Ctrl+Shift+S)"
-              onClick={() => void persist(true)}
+              onClick={() => void persist('export')}
               disabled={!!busy}
             >
               <ArrowDownToLine /> <span>Exportar</span>
@@ -767,7 +838,14 @@ export function Editor({
           </div>
         </Modal>
       )}
-      {exit && (
+      {conflict && (
+        <FileConflictDialog conflict={conflict} filename={entry?.name} name={copyName} setName={setCopyName}
+          busy={!!busy} error={conflictError} onClose={() => { if (!lock.current) setConflict(null); }}
+          onCopy={() => void persist('copy', conflict.target)} onReload={() => void reopenDisk()}
+          onRetry={() => void persist(conflict.operation, conflict.target)}
+          onPick={() => void selectFolder()} onExport={() => void persist('export')} />
+      )}
+      {exit && !conflict && (
         <Modal
           title={typeof exit === 'object' ? 'Salvar antes de abrir outro quadro?' : 'Salvar antes de sair?'}
           onClose={() => { if (!lock.current) setExit(null); }}
