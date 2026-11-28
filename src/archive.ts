@@ -144,6 +144,13 @@ function writeManifest(board: Board, camera: Camera, assets: Record<string, stri
   return bytes;
 }
 
+export function checkBoardCapacity(board: Board) {
+  if (!board.items.every(isItem)) throw new Error('A seleção ultrapassa os limites do quadro.');
+  const ids = checkImageCapacity(board);
+  const media = Object.fromEntries(Array.from(ids, id => [id, board.assets[id].mime]));
+  writeManifest(board, initialCamera, media);
+}
+
 export function pack(board: Board, camera: Camera, preview?: string): Uint8Array<ArrayBuffer> {
   const card: Card = { title: board.title, count: board.items.length };
   if (preview && preview.length < 57000) card.preview = preview;

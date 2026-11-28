@@ -28,11 +28,16 @@ Se o aplicativo fechar inesperadamente, abra a mesma biblioteca. Em **Rascunhos 
 | Texto / fluxograma / imagem | T / F / I |
 | Encerrar edição de texto | Ctrl+Enter ou clique fora do texto |
 | Mover objeto selecionado | Setas, ou Shift+setas para passos maiores |
+| Copiar / recortar seleção | Ctrl+C / Ctrl+X |
+| Colar no quadro de destino / duplicar com deslocamento | Ctrl+V / Ctrl+D |
+| Colar a última seleção copiada nesta janela | Ctrl+Alt+V |
 | Excluir seleção | Delete |
 | Desfazer / refazer | Ctrl+Z / Ctrl+Shift+Z |
 | Salvar / exportar cópia | Ctrl+S / Ctrl+Shift+S |
 | Enquadrar os objetos / ajustar zoom | 0 / + e − |
 | Sair da apresentação | Esc |
+
+Para reutilizar conteúdo em outra aula, copie a seleção, abra a aula de destino e posicione o cursor sobre o quadro antes de colar. As imagens acompanham a cópia. Uma seta acompanha suas duas formas quando ambas são copiadas. Se o sistema bloquear o recorte, os originais permanecem no quadro. Use **Ctrl+Alt+V** para colar a cópia local em outra aula aberta na mesma janela.
 
 ## Arquivo portátil
 
